@@ -114,6 +114,16 @@ No cartão do passeio, **⏸ Desativar** tira o passeio do roteiro **sem apagar*
 - De longe, as linhas ficam mais finas e os rótulos de km do Modo km somem. Eles voltam ao aproximar.
 - Com zoom bem próximo, nada é agrupado.
 
+### Vários aparelhos (sem sobrescrever)
+Celular e computador podem ficar abertos ao mesmo tempo.
+- **Cada gravação confere a versão:** o aparelho diz em qual versão da nuvem ele se baseou. Se outro aparelho gravou antes, o servidor **não sobrescreve**. O app baixa a versão nova, **junta as duas** e grava o resultado. Aparece o aviso "🔄 Juntei com alterações feitas em outro aparelho".
+- **Como a junção funciona:** item por item (viagens, passeios, restaurantes, gastos, reservas, atrações, mala…) e campo por campo. Um item novo de qualquer lado entra; um item apagado num lado sai, a não ser que o outro lado o tenha alterado depois. Só se **o mesmo campo** foi alterado nos dois vale o do aparelho que gravou por último.
+- **Ao voltar para o app** (trocar de aba ou de app, desbloquear o celular) e **a cada minuto** com ele aberto, o app busca o que mudou em outros aparelhos e atualiza a tela ("🔄 Atualizado…").
+- Com um **modal aberto** (ou enquanto você digita), o app espera para trocar os dados e envia ao fechar. A cópia no aparelho é salva na hora.
+- **Sem internet:** as alterações ficam guardadas no aparelho e são juntadas com as da nuvem quando ele voltar a ficar online e o app for aberto.
+- Restaurar um **backup** continua substituindo tudo, de propósito.
+- Não precisa mudar nada no Supabase: a coluna `updated_at` da tabela já serve como versão.
+
 ### Gastos
 - **Lançar:** digite o valor, escolha a categoria e, se quiser, a descrição. Os atalhos abaixo da descrição trazem as que você mais usa (ex.: "Uber"). Um toque preenche a descrição e a categoria sem apagar o valor. Em **Lançar em** dá para escolher outro dia da viagem sem trocar de aba.
 - **Gasto × previsto por categoria:** abaixo da barra do dia aparece, por exemplo, "🍽️ R$ 140 de R$ 120 · 🎟️ R$ 0 de R$ 150". Fica em vermelho a categoria que passou do previsto. Compras e outros aparecem como "fora do previsto".

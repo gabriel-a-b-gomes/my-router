@@ -10,7 +10,7 @@ import {
 import { PACK_CATS, TRIP_TYPES, ensurePacking, packingList } from './packing.js';
 import { forecastAt, fetchForecast, inRange, hourlyAt, rainWindows, isRainy } from './weather.js';
 import { api, getPassword, setPassword, geocode, getRoute, forgetEstimates } from './api.js';
-import { store, loadData, loadOffline, save, getTrip, onSync, replaceAll } from './store.js';
+import { store, loadData, loadOffline, save, getTrip, onSync, replaceAll, onRemote, pull, setApplyGuard, flush } from './store.js';
 import { mountMap, drawMap, refreshSize, setPicking } from './map.js';
 
 const app = document.getElementById('app');
@@ -289,6 +289,31 @@ window.addEventListener('auth-required', () => {
 });
 window.addEventListener('hashchange', route);
 onSync(renderSync);
+
+// ---------------------------------------------------------------- vários aparelhos
+// Só troca os dados quando é seguro: sem modal aberto e sem marcar no mapa (e, ao receber, sem ninguém digitando).
+setApplyGuard((kind) => {
+  if (document.querySelector('dialog[open]') || ui.pick) return false;
+  if (kind === 'push') return true;
+  // receber: não redesenha a tela no meio de algo sendo digitado
+  const el = document.activeElement;
+  return !(el?.matches?.('input:not([type=checkbox]):not([type=radio]), textarea') && el.value);
+});
+// chegaram alterações de outro aparelho: redesenha a tela atual
+onRemote(({ merged }) => {
+  if (app.dataset.view === 'login') return;
+  if (ui.tripId && !trip()) { location.hash = '#/'; return; }
+  route();
+  toast(merged ? '🔄 Juntei com alterações feitas em outro aparelho.' : '🔄 Atualizado com alterações de outro aparelho.', 'info');
+});
+// ao voltar para o app (aba/app em primeiro plano) e a cada minuto com ele aberto, busca o que mudou
+const pullSoon = () => { if (getPassword() && Date.now() - store.lastPull > 5000) pull(); };
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') pullSoon(); });
+window.addEventListener('focus', pullSoon);
+window.addEventListener('online', pullSoon);
+setInterval(() => { if (document.visibilityState === 'visible' && Date.now() - store.lastPull > 60000) pull(); }, 15000);
+// fechou um modal ou saiu de um campo: envia o que ficou pendente
+document.addEventListener('close', (e) => { if (e.target.tagName === 'DIALOG') setTimeout(flush, 250); }, true);
 
 const EYE = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></svg>';
 const EYE_OFF = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 3l18 18M10.6 5.1A10.8 10.8 0 0 1 12 5c6.4 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.2M6.6 6.6C3.9 8.3 2 12 2 12s3.6 7 10 7a9.9 9.9 0 0 0 4.4-1M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';

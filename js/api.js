@@ -6,7 +6,7 @@ export const getPassword = () => { try { return localStorage.getItem(PW_KEY) || 
 export const setPassword = (pw) => { try { pw ? localStorage.setItem(PW_KEY, pw) : localStorage.removeItem(PW_KEY); } catch {} };
 
 export class ApiError extends Error {
-  constructor(message, status) { super(message); this.status = status; }
+  constructor(message, status, body) { super(message); this.status = status; this.body = body; }
 }
 
 export async function api(path, { method = 'GET', body } = {}) {
@@ -23,7 +23,7 @@ export async function api(path, { method = 'GET', body } = {}) {
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401) window.dispatchEvent(new CustomEvent('auth-required'));
-    throw new ApiError(data.error || `Erro ${r.status}`, r.status);
+    throw new ApiError(data.error || `Erro ${r.status}`, r.status, data);
   }
   return data;
 }
