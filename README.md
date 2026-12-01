@@ -114,6 +114,13 @@ No cartão do passeio, **⏸ Desativar** tira o passeio do roteiro **sem apagar*
 - De longe, as linhas ficam mais finas e os rótulos de km do Modo km somem. Eles voltam ao aproximar.
 - Com zoom bem próximo, nada é agrupado.
 
+### Gastos
+- **Lançar:** digite o valor, escolha a categoria e, se quiser, a descrição. Os atalhos abaixo da descrição trazem as que você mais usa (ex.: "Uber"). Um toque preenche a descrição e a categoria sem apagar o valor. Em **Lançar em** dá para escolher outro dia da viagem sem trocar de aba.
+- **Gasto × previsto por categoria:** abaixo da barra do dia aparece, por exemplo, "🍽️ R$ 140 de R$ 120 · 🎟️ R$ 0 de R$ 150". Fica em vermelho a categoria que passou do previsto. Compras e outros aparecem como "fora do previsto".
+- **Todos:** o primeiro chip lista todos os gastos da viagem, agrupados por dia e com o subtotal de cada um, e mostra o total gasto contra o previsto dos dias.
+- **Alterar um gasto:** toque no lançamento para abrir o modal e mudar **valor, data, categoria e descrição**. Só grava ao tocar em **Salvar** (Cancelar descarta). **Apagar** também fica no modal.
+- **Desfazer:** depois de lançar, alterar ou apagar, o aviso traz o botão **Desfazer** por alguns segundos.
+
 ### Timeline do dia: cartões compactos e edição em modal
 Na visão de um dia, cada passeio e restaurante aparece como um **cartão compacto**, só com o que importa no dia a dia:
 - **Horário** em destaque, nome, tipo, duração e custo; nos restaurantes, refeição, faixa de preço e estilo; e a **anotação**, só para leitura.

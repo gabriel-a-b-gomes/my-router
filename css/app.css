@@ -1147,3 +1147,46 @@ select.leg-mode.manual { border-color: var(--primary); color: var(--primary); fo
 .meal-head > .grow { flex: 1 1 180px; }
 .meal-head .meal-btns { margin-left: auto; flex: 0 1 auto; }
 @media (max-width: 520px) { .meal-head .meal-btns { flex: 1 1 100%; } .meal-head .meal-btns .btn { flex: 1; } }
+
+/* ---------- v21: gastos ---------- */
+.toast.has-action { display: flex; align-items: center; gap: .9rem; pointer-events: auto; }
+.toast-action {
+  font: 700 .85rem/1 var(--font-body); color: inherit; background: rgba(255, 255, 255, .18); border: 0; cursor: pointer;
+  padding: .45rem .7rem; border-radius: 999px; white-space: nowrap; margin-left: auto;
+}
+.toast-action:hover { background: rgba(255, 255, 255, .3); }
+.exp-cmps { display: flex; flex-wrap: wrap; gap: .3rem .45rem; margin-top: -.2rem; }
+.exp-cmp { font-size: .78rem; background: var(--surface-2); border-radius: 999px; padding: .2rem .55rem; white-space: nowrap; }
+.exp-cmp.over { background: color-mix(in srgb, var(--danger) 14%, var(--surface)); }
+.exp-cmp.over b { color: var(--danger); }
+.exp-suggs { display: flex; gap: .35rem; overflow-x: auto; scrollbar-width: none; margin-top: -.2rem; }
+.exp-suggs:empty { display: none; }
+.exp-suggs .chip-btn { padding: .35rem .65rem; font-size: .8rem; font-weight: 500; }
+.exp-submit { display: flex; gap: .55rem; align-items: flex-end; flex-wrap: wrap; }
+.exp-when { flex: 1 1 170px; }
+.exp-when select { padding: .55rem .6rem; }
+.exp-submit .btn { flex: 1 1 170px; }
+.exp-row {
+  width: 100%; font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px solid var(--border);
+  text-align: left; cursor: pointer; border-radius: 0;
+}
+.exp-row:hover { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+.exp-row .grow { display: flex; flex-direction: column; min-width: 0; }
+.exp-desc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.exp-row b { white-space: nowrap; }
+.exp-go { color: var(--muted); font-size: 1.2rem; line-height: 1; }
+.exp-day-card h2 { display: flex; align-items: center; gap: .2rem; font-size: 1rem; }
+.exp-dlg { gap: .75rem; }
+.exp-dlg .pd-head h2 { margin: 0; }
+.exp-dlg .amount { font-size: 1.7rem; }
+.exp-dlg .cat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 420px) { .exp-dlg .cat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.exp-dlg-actions { align-items: center; }
+.exp-dlg-actions .link { margin-right: auto; }
+.toast.has-action { width: min(92vw, 440px); }
+/* formulário mais curto no celular: categorias em 4 colunas e "Lançar em" ao lado do botão */
+.exp-form .cat-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .35rem; }
+.exp-form .cat { padding: .45rem .15rem; font-size: .7rem; }
+.exp-form .cat span { font-size: 1.2rem; }
+.exp-when, .exp-submit .btn { flex: 1 1 140px; }
+@media (min-width: 900px) { .exp-form .cat { padding: .55rem .2rem; font-size: .75rem; } .exp-form .cat span { font-size: 1.35rem; } }

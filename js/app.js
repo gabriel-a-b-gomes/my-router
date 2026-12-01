@@ -28,6 +28,7 @@ const ui = {
   day: 'all',
   expDay: null,
   expCat: 'comida',
+  expFormDay: null, // dia escolhido no "Lançar em"
   np: freshNewPlace(),
   pick: null, // { kind, id, prefix, label }
   open: new Set(), // blocos "Editar" abertos na aba Reservas
@@ -102,7 +103,8 @@ const CURRENCIES = ['BRL', 'USD', 'EUR', 'GBP', 'ARS', 'CLP', 'UYU', 'MXN', 'COP
 const LEGS = { '': 'Automático', ida: 'Ida (chega ao destino)', volta: 'Volta (sai do destino)', interno: 'Entre cidades da viagem' };
 
 // ---------------------------------------------------------------- utilidades de UI
-function toast(msg, kind = 'info') {
+// action opcional: { label, fn } — vira um botão no aviso (ex.: "Desfazer"), que fica um pouco mais na tela
+function toast(msg, kind = 'info', action = null) {
   let el = document.getElementById('toast');
   if (!el) {
     el = document.createElement('div');
@@ -110,10 +112,18 @@ function toast(msg, kind = 'info') {
     el.setAttribute('role', 'status');
     document.body.appendChild(el);
   }
-  el.className = `toast show ${kind}`;
+  el.className = `toast show ${kind} ${action ? 'has-action' : ''}`;
   el.textContent = msg;
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { clearTimeout(toast.t); el.className = 'toast'; action.fn(); }, { once: true });
+    el.appendChild(b);
+  }
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => (el.className = 'toast'), 3500);
+  toast.t = setTimeout(() => (el.className = 'toast'), action ? 6000 : 3500);
 }
 
 // Diálogo de confirmação (substitui o confirm() do navegador).
@@ -2045,36 +2055,93 @@ async function ensureRoute(t, i, { cacheOnly = false } = {}) {
 }
 
 // ---------------------------------------------------------------- aba Gastos
+// Gasto × previsto por categoria (as que existem no previsto do dia)
+const EXP_PLAN = { comida: 'food', passeios: 'tours', transporte: 'transport', combustivel: 'fuel', pedagio: 'parking' };
+const dayLabel = (t, d) => {
+  const k = tripDays(t).indexOf(d);
+  return d === localToday() ? `Hoje · ${fmtDate(d)}` : k >= 0 ? `Dia ${k + 1} · ${fmtDate(d)}` : fmtDate(d);
+};
+// descrições mais usadas (da categoria escolhida primeiro), para lançar com um toque
+function expSuggestions(t, cat) {
+  const count = new Map();
+  for (const e of t.expenses) {
+    const d = (e.desc || '').trim();
+    if (!d) continue;
+    const k = normText(d);
+    const c = count.get(k) || { text: d, n: 0, cat: e.cat, sameCat: 0 };
+    c.n++; if (e.cat === cat) c.sameCat++;
+    count.set(k, c);
+  }
+  return [...count.values()].sort((a, b) => b.sameCat - a.sameCat || b.n - a.n).slice(0, 6);
+}
+const expSuggestHtml = (t) => expSuggestions(t, ui.expCat).map((x) => `<button type="button" class="chip-btn sugg" data-action="exp-sugg" data-text="${h(x.text)}" data-cat="${x.cat}">${EXP_CATS[x.cat]?.[0] || ''} ${h(x.text)}</button>`).join('');
+
+function expRow(t, e) {
+  const [icon, label] = EXP_CATS[e.cat] || EXP_CATS.outros;
+  return `
+    <button class="exp-row" data-action="exp-edit" data-id="${e.id}" title="Editar gasto">
+      <span class="exp-icon" aria-hidden="true">${icon}</span>
+      <span class="grow"><span class="exp-desc">${h(e.desc || label)}</span><span class="muted small">${h(label)}${e.at ? ` · ${new Date(e.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}</span></span>
+      <b>${money(e.amount, t.currency, true)}</b>
+      <span class="exp-go" aria-hidden="true">›</span>
+    </button>`;
+}
+
 function panelGastos(t) {
   const days = tripDays(t);
   if (!days.length) return `<div class="empty card">Defina as datas da viagem na aba <a href="#/t/${t.id}/reservas">Reservas</a>.</div>`;
-  if (!days.includes(ui.expDay)) ui.expDay = days.includes(localToday()) ? localToday() : days[0];
-  const i = days.indexOf(ui.expDay);
-  const list = spentOn(t, ui.expDay).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-  const spent = sumAmount(list);
-  const planned = plannedDay(t, i).total;
-  const pct = planned > 0 ? Math.min(100, (spent / planned) * 100) : spent > 0 ? 100 : 0;
+  const all = ui.expDay === 'all';
+  if (!all && !days.includes(ui.expDay)) ui.expDay = days.includes(localToday()) ? localToday() : days[0];
+  // dia em que o formulário lança: o dia aberto; em "Todos", hoje (ou o 1º dia)
+  if (!days.includes(ui.expFormDay) || (!all && ui.expFormDay !== ui.expDay)) ui.expFormDay = all ? (days.includes(localToday()) ? localToday() : days[0]) : ui.expDay;
   const totalSpent = sumAmount(t.expenses);
   const byCat = Object.entries(EXP_CATS)
     .map(([k, [icon, label]]) => [icon, label, sumAmount(t.expenses.filter((e) => e.cat === k))])
     .filter((x) => x[2] > 0);
+  const plannedAll = days.reduce((a, _, k) => a + plannedDay(t, k).total, 0);
 
-  return `
+  const chips = `
     <div class="day-chips" role="tablist" aria-label="Dias">
+      <button class="chip-btn ${all ? 'active' : ''}" data-action="exp-day" data-date="all" role="tab" aria-selected="${all}">Todos<small>${money(totalSpent, t.currency)}</small></button>
       ${days.map((d, k) => {
         const v = sumAmount(spentOn(t, d));
         return `<button class="chip-btn ${d === ui.expDay ? 'active' : ''}" style="--c:${dayColor(k)}" data-action="exp-day" data-date="${d}" role="tab" aria-selected="${d === ui.expDay}">
           ${d === localToday() ? 'Hoje' : `Dia ${k + 1}`}<small>${v ? money(v, t.currency) : fmtDate(d)}</small></button>`;
       }).join('')}
-    </div>
+    </div>`;
 
-    <section class="card exp-card">
+  let head;
+  if (all) {
+    const pct = plannedAll > 0 ? Math.min(100, (totalSpent / plannedAll) * 100) : totalSpent > 0 ? 100 : 0;
+    head = `
       <div class="exp-head">
-        <div><div class="muted small">Gasto em ${fmtDate(ui.expDay)}</div><div class="big">${money(spent, t.currency, true)}</div></div>
-        <div class="right"><div class="muted small">Previsto</div><div class="mid">${money(planned, t.currency)}</div></div>
+        <div><div class="muted small">Gasto na viagem</div><div class="big">${money(totalSpent, t.currency, true)}</div></div>
+        <div class="right"><div class="muted small">Previsto nos dias</div><div class="mid">${money(plannedAll, t.currency)}</div></div>
       </div>
-      <div class="bar ${spent > planned && planned > 0 ? 'over' : ''}" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
+      <div class="bar ${totalSpent > plannedAll && plannedAll > 0 ? 'over' : ''}"><div style="width:${pct}%"></div></div>`;
+  } else {
+    const i = days.indexOf(ui.expDay);
+    const list = spentOn(t, ui.expDay);
+    const spent = sumAmount(list);
+    const pd = plannedDay(t, i);
+    const pct = pd.total > 0 ? Math.min(100, (spent / pd.total) * 100) : spent > 0 ? 100 : 0;
+    const cmp = Object.entries(EXP_PLAN).map(([cat, key]) => {
+      const sp = sumAmount(list.filter((e) => e.cat === cat));
+      const pl = num(pd[key]);
+      if (!sp && !pl) return '';
+      return `<span class="exp-cmp ${pl && sp > pl ? 'over' : ''}" title="${EXP_CATS[cat][1]}: gasto ${money(sp, t.currency)} de ${money(pl, t.currency)} previstos">${EXP_CATS[cat][0]} <b>${money(sp, t.currency)}</b>${pl ? ` <span class="muted">de ${money(pl, t.currency)}</span>` : ''}</span>`;
+    }).filter(Boolean).join('');
+    const extra = sumAmount(list.filter((e) => !EXP_PLAN[e.cat]));
+    head = `
+      <div class="exp-head">
+        <div><div class="muted small">Gasto em ${dayLabel(t, ui.expDay)}</div><div class="big">${money(spent, t.currency, true)}</div></div>
+        <div class="right"><div class="muted small">Previsto</div><div class="mid">${money(pd.total, t.currency)}</div></div>
+      </div>
+      <div class="bar ${spent > pd.total && pd.total > 0 ? 'over' : ''}" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
+      ${cmp || extra ? `<div class="exp-cmps">${cmp}${extra ? `<span class="exp-cmp">🛍️⭐ <b>${money(extra, t.currency)}</b> <span class="muted">fora do previsto</span></span>` : ''}</div>` : ''}`;
+  }
 
+  const form = `
       <form class="exp-form" data-form="expense" autocomplete="off">
         <div class="amount-wrap">
           <span class="cur">${h(t.currency)}</span>
@@ -2085,32 +2152,114 @@ function panelGastos(t) {
             <button type="button" class="cat ${ui.expCat === k ? 'active' : ''}" data-action="exp-cat" data-cat="${k}" role="radio" aria-checked="${ui.expCat === k}">
               <span aria-hidden="true">${icon}</span>${label}</button>`).join('')}
         </div>
-        <input name="desc" placeholder="Descrição (opcional)" enterkeyhint="done">
-        <button class="btn primary" type="submit">Adicionar gasto</button>
-      </form>
-    </section>
+        <input name="desc" placeholder="Descrição (opcional)" enterkeyhint="done" list="exp-descs">
+        <div class="exp-suggs" data-exp-suggs>${expSuggestHtml(t)}</div>
+        <div class="exp-submit">
+          <label class="exp-when">Lançar em
+            <select name="date" aria-label="Dia do gasto">${days.map((d) => `<option value="${d}" ${d === ui.expFormDay ? 'selected' : ''}>${dayLabel(t, d)}</option>`).join('')}</select>
+          </label>
+          <button class="btn primary" type="submit">Adicionar gasto</button>
+        </div>
+      </form>`;
 
-    ${list.length ? `
-    <section class="card">
-      <h2>Lançamentos de ${fmtDate(ui.expDay)}</h2>
-      <div class="exp-list">
-        ${list.map((e) => {
-          const [icon, label] = EXP_CATS[e.cat] || EXP_CATS.outros;
-          return `
-          <div class="exp-row">
-            <span class="exp-icon" aria-hidden="true">${icon}</span>
-            <div class="grow"><div>${h(e.desc || label)}</div><div class="muted small">${h(label)}${e.at ? ` · ${new Date(e.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}</div></div>
-            <b>${money(e.amount, t.currency, true)}</b>
-            <button class="icon danger" data-action="exp-del" data-id="${e.id}" aria-label="Apagar gasto">✕</button>
-          </div>`;
-        }).join('')}
-      </div>
-    </section>` : '<p class="muted center small">Nenhum gasto lançado neste dia ainda.</p>'}
+  let listHtml;
+  if (all) {
+    const withSpend = [...new Set(t.expenses.map((e) => e.date))].sort().reverse();
+    listHtml = withSpend.length ? withSpend.map((d) => {
+      const l = spentOn(t, d).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+      const k = days.indexOf(d);
+      return `
+        <section class="card exp-day-card">
+          <div class="section-head"><h2><span class="dot" style="--c:${k >= 0 ? dayColor(k) : 'var(--muted)'}"></span>${dayLabel(t, d)}</h2><b>${money(sumAmount(l), t.currency, true)}</b></div>
+          <div class="exp-list">${l.map((e) => expRow(t, e)).join('')}</div>
+        </section>`;
+    }).join('') : '<p class="muted center small">Nenhum gasto lançado na viagem ainda.</p>';
+  } else {
+    const l = spentOn(t, ui.expDay).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+    listHtml = l.length ? `
+      <section class="card">
+        <div class="section-head"><h2>Lançamentos</h2><span class="muted small">toque para editar</span></div>
+        <div class="exp-list">${l.map((e) => expRow(t, e)).join('')}</div>
+      </section>` : '<p class="muted center small">Nenhum gasto lançado neste dia ainda.</p>';
+  }
 
+  return `
+    ${chips}
+    <section class="card exp-card">${head}${form}</section>
+    <datalist id="exp-descs">${expSuggestions(t, ui.expCat).map((x) => `<option value="${h(x.text)}">`).join('')}</datalist>
+    ${listHtml}
+    ${all ? '' : `
     <section class="card">
       <div class="section-head"><h2>Total na viagem</h2><b class="mid">${money(totalSpent, t.currency, true)}</b></div>
-      ${byCat.length ? `<div class="chips">${byCat.map(([icon, label, v]) => `<span class="chip">${icon} ${h(label)} ${money(v, t.currency)}</span>`).join('')}</div>` : '<p class="muted small">Os gastos lançados aparecem aqui e no Resumo, comparados ao previsto. Voos, hospedagem e aluguel do carro já contam como pagos.</p>'}
-    </section>`;
+      ${byCat.length ? `<div class="chips">${byCat.map(([icon, label, v]) => `<span class="chip">${icon} ${h(label)} ${money(v, t.currency)}</span>`).join('')}</div>
+      <button class="link small" data-action="exp-day" data-date="all">Ver todos os lançamentos ›</button>` : '<p class="muted small">Os gastos lançados aparecem aqui e no Resumo, comparados ao previsto. Voos, hospedagem e aluguel do carro já contam como pagos.</p>'}
+    </section>`}`;
+}
+
+// Modal para alterar um gasto: valor, data, categoria e descrição (só grava no "Salvar").
+function expenseDialog(t, ex) {
+  document.getElementById('exp-dialog')?.remove();
+  const days = tripDays(t);
+  const dates = days.includes(ex.date) ? days : [ex.date, ...days];
+  const draft = { cat: ex.cat in EXP_CATS ? ex.cat : 'outros' };
+  const dlg = document.createElement('dialog');
+  dlg.id = 'exp-dialog';
+  dlg.className = 'dialog';
+  dlg.innerHTML = `
+    <form method="dialog" class="dialog-body exp-dlg">
+      <div class="pd-head"><h2 class="grow">Editar gasto</h2><button type="button" class="icon small-icon" data-close aria-label="Fechar">✕</button></div>
+      <div class="amount-wrap">
+        <span class="cur">${h(t.currency)}</span>
+        <input name="amount" class="amount" inputmode="decimal" value="${dec(ex.amount)}" aria-label="Valor">
+      </div>
+      <label>Data<select name="date">${dates.map((d) => `<option value="${d}" ${d === ex.date ? 'selected' : ''}>${dayLabel(t, d)}</option>`).join('')}</select></label>
+      <div class="cat-grid" role="radiogroup" aria-label="Categoria">
+        ${Object.entries(EXP_CATS).map(([k, [icon, label]]) => `<button type="button" class="cat ${draft.cat === k ? 'active' : ''}" data-cat="${k}" role="radio" aria-checked="${draft.cat === k}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}
+      </div>
+      <label>Descrição<input name="desc" value="${h(ex.desc || '')}" placeholder="${h(EXP_CATS[draft.cat][1])}" list="exp-descs"></label>
+      <div class="dialog-actions exp-dlg-actions">
+        <button type="button" class="link danger" data-del>Apagar</button>
+        <button class="btn" value="cancel">Cancelar</button>
+        <button class="btn primary" value="save">Salvar</button>
+      </div>
+    </form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  dlg.addEventListener('click', async (e) => {
+    if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close('cancel');
+    const c = e.target.closest('[data-cat]');
+    if (c) {
+      draft.cat = c.dataset.cat;
+      dlg.querySelectorAll('.cat').forEach((b) => { const on = b.dataset.cat === draft.cat; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+      form.desc.placeholder = EXP_CATS[draft.cat][1];
+    }
+    if (e.target.closest('[data-del]')) {
+      dlg.close('cancel');
+      deleteExpense(t, ex);
+    }
+  });
+  form.amount.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); form.desc.focus(); } });
+  dlg.addEventListener('close', () => {
+    setTimeout(() => dlg.remove(), 200);
+    if (dlg.returnValue !== 'save') return;
+    const amount = num(form.amount.value);
+    if (amount <= 0) { toast('O valor precisa ser maior que zero.', 'warn'); return; }
+    const before = { ...ex };
+    Object.assign(ex, { amount: Math.round(amount * 100) / 100, date: form.date.value, cat: draft.cat, desc: form.desc.value.trim() });
+    save();
+    renderPanel();
+    const moved = before.date !== ex.date;
+    toast(moved ? `Gasto movido para ${dayLabel(t, ex.date)}.` : 'Gasto atualizado.', 'ok', { label: 'Desfazer', fn: () => { Object.assign(ex, before); save(); renderPanel(); } });
+  });
+  dlg.showModal();
+}
+function deleteExpense(t, ex) {
+  const idx = t.expenses.indexOf(ex);
+  if (idx < 0) return;
+  t.expenses.splice(idx, 1);
+  save();
+  renderPanel();
+  toast(`Gasto de ${money(ex.amount, t.currency, true)} apagado.`, 'info', { label: 'Desfazer', fn: () => { t.expenses.splice(Math.min(idx, t.expenses.length), 0, ex); save(); renderPanel(); } });
 }
 
 // ---------------------------------------------------------------- aba Reservas
@@ -2996,10 +3145,14 @@ document.addEventListener('submit', async (e) => {
       form.amount.focus();
       return;
     }
-    t.expenses.push({ id: uid(), date: ui.expDay, amount: Math.round(amount * 100) / 100, cat: ui.expCat, desc: (fd.desc || '').trim(), at: new Date().toISOString() });
+    const date = tripDays(t).includes(fd.date) ? fd.date : ui.expFormDay;
+    const ex = { id: uid(), date, amount: Math.round(amount * 100) / 100, cat: ui.expCat, desc: (fd.desc || '').trim(), at: new Date().toISOString() };
+    t.expenses.push(ex);
+    ui.expFormDay = date;
     save();
     renderPanel();
-    toast(`${EXP_CATS[ui.expCat][0]} ${money(amount, t.currency, true)} lançado.`, 'ok');
+    const where = ui.expDay !== 'all' && date !== ui.expDay ? ` em ${dayLabel(t, date)}` : '';
+    toast(`${EXP_CATS[ui.expCat][0]} ${money(amount, t.currency, true)} lançado${where}.`, 'ok', { label: 'Desfazer', fn: () => { t.expenses = t.expenses.filter((x) => x !== ex); save(); renderPanel(); } });
     document.querySelector('.exp-form .amount')?.focus();
     return;
   }
@@ -3598,19 +3751,33 @@ document.addEventListener('click', async (e) => {
     case 'exp-cat':
       // troca a categoria sem redesenhar, para não perder o valor digitado
       ui.expCat = el.dataset.cat;
-      document.querySelectorAll('.cat-grid .cat').forEach((b) => {
+      document.querySelectorAll('.exp-form .cat-grid .cat').forEach((b) => {
         const on = b.dataset.cat === ui.expCat;
         b.classList.toggle('active', on);
         b.setAttribute('aria-checked', on);
       });
+      { const sg = document.querySelector('[data-exp-suggs]'); if (sg) sg.innerHTML = expSuggestHtml(t); }
       return;
+    case 'exp-sugg': {
+      // preenche a descrição (e a categoria dela) sem apagar o valor digitado
+      const f = document.querySelector('.exp-form');
+      if (!f) return;
+      f.desc.value = el.dataset.text;
+      if (el.dataset.cat in EXP_CATS && el.dataset.cat !== ui.expCat) {
+        ui.expCat = el.dataset.cat;
+        f.querySelectorAll('.cat-grid .cat').forEach((b) => { const on = b.dataset.cat === ui.expCat; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+      }
+      (num(f.amount.value) > 0 ? f.querySelector('button[type=submit]') : f.amount).focus();
+      return;
+    }
+    case 'exp-edit': {
+      const ex = t.expenses.find((x) => x.id === el.dataset.id);
+      if (ex) expenseDialog(t, ex);
+      return;
+    }
     case 'exp-del': {
       const ex = t.expenses.find((x) => x.id === el.dataset.id);
-      if (ex && await confirmDialog({ title: `Apagar gasto de ${money(ex.amount, t.currency, true)}?`, message: ex.desc || EXP_CATS[ex.cat]?.[1] || '', confirmLabel: 'Apagar', danger: true })) {
-        t.expenses = t.expenses.filter((x) => x !== ex);
-        save();
-        renderPanel();
-      }
+      if (ex) deleteExpense(t, ex);
       return;
     }
 
