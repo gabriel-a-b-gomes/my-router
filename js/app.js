@@ -1,6 +1,6 @@
 import {
   uid, h, num, money, attractionTotals, km, dur, fmtDate, fmtTime, localToday, daysBetween, tripDays, carOn, modeFor,
-  dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, plannedDay, spentOn,
+  dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, PAY_METHODS, plannedDay, spentOn,
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
   greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, MEALS, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
@@ -28,6 +28,7 @@ const ui = {
   day: 'all',
   expDay: null,
   expCat: 'comida',
+  expPay: loadPref('roteiro:expPay') || '', // última forma de pagamento usada
   expFormDay: null, // dia escolhido no "Lançar em"
   np: freshNewPlace(),
   pick: null, // { kind, id, prefix, label }
@@ -2081,7 +2082,15 @@ async function ensureRoute(t, i, { cacheOnly = false } = {}) {
 
 // ---------------------------------------------------------------- aba Gastos
 // Gasto × previsto por categoria (as que existem no previsto do dia)
-const EXP_PLAN = { comida: 'food', passeios: 'tours', transporte: 'transport', combustivel: 'fuel', pedagio: 'parking' };
+const EXP_PLAN_GROUPS = [
+  ['food', '🍽️', 'Comida', ['comida']],
+  ['tours', '🎟️', 'Passeios (com day use e passeio c/ fotos)', ['passeios', 'passeio_fotos', 'dayuse']],
+  ['transport', '🚇', 'Transporte', ['transporte']],
+  ['fuel', '⛽', 'Combustível', ['combustivel']],
+  ['parking', '🅿️', 'Pedágio/Estac.', ['pedagio']],
+];
+const EXP_PLAN = Object.fromEntries(EXP_PLAN_GROUPS.flatMap(([key, , , cats]) => cats.map((c) => [c, key])));
+const payTag = (e) => (PAY_METHODS[e.pay] ? ` · ${PAY_METHODS[e.pay][1]}` : '');
 const dayLabel = (t, d) => {
   const k = tripDays(t).indexOf(d);
   return d === localToday() ? `Hoje · ${fmtDate(d)}` : k >= 0 ? `Dia ${k + 1} · ${fmtDate(d)}` : fmtDate(d);
@@ -2101,12 +2110,18 @@ function expSuggestions(t, cat) {
 }
 const expSuggestHtml = (t) => expSuggestions(t, ui.expCat).map((x) => `<button type="button" class="chip-btn sugg" data-action="exp-sugg" data-text="${h(x.text)}" data-cat="${x.cat}">${EXP_CATS[x.cat]?.[0] || ''} ${h(x.text)}</button>`).join('');
 
+// seletor de forma de pagamento (tocar de novo desmarca)
+const paySeg = (cur, action) => `
+  <div class="pay-seg" role="radiogroup" aria-label="Forma de pagamento">
+    ${Object.entries(PAY_METHODS).map(([k, [icon, label]]) => `<button type="button" class="pay-btn ${cur === k ? 'active' : ''}" ${action ? `data-action="${action}"` : ''} data-pay="${k}" role="radio" aria-checked="${cur === k}"><span aria-hidden="true">${icon}</span> ${label}</button>`).join('')}
+  </div>`;
+
 function expRow(t, e) {
   const [icon, label] = EXP_CATS[e.cat] || EXP_CATS.outros;
   return `
     <button class="exp-row" data-action="exp-edit" data-id="${e.id}" title="Editar gasto">
       <span class="exp-icon" aria-hidden="true">${icon}</span>
-      <span class="grow"><span class="exp-desc">${h(e.desc || label)}</span><span class="muted small">${h(label)}${e.at ? ` · ${new Date(e.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}</span></span>
+      <span class="grow"><span class="exp-desc">${h(e.desc || label)}</span><span class="muted small">${h(label)}${e.at ? ` · ${new Date(e.at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : ''}${payTag(e)}</span></span>
       <b>${money(e.amount, t.currency, true)}</b>
       <span class="exp-go" aria-hidden="true">›</span>
     </button>`;
@@ -2150,11 +2165,11 @@ function panelGastos(t) {
     const spent = sumAmount(list);
     const pd = plannedDay(t, i);
     const pct = pd.total > 0 ? Math.min(100, (spent / pd.total) * 100) : spent > 0 ? 100 : 0;
-    const cmp = Object.entries(EXP_PLAN).map(([cat, key]) => {
-      const sp = sumAmount(list.filter((e) => e.cat === cat));
+    const cmp = EXP_PLAN_GROUPS.map(([key, icon, label, cats]) => {
+      const sp = sumAmount(list.filter((e) => cats.includes(e.cat)));
       const pl = num(pd[key]);
       if (!sp && !pl) return '';
-      return `<span class="exp-cmp ${pl && sp > pl ? 'over' : ''}" title="${EXP_CATS[cat][1]}: gasto ${money(sp, t.currency)} de ${money(pl, t.currency)} previstos">${EXP_CATS[cat][0]} <b>${money(sp, t.currency)}</b>${pl ? ` <span class="muted">de ${money(pl, t.currency)}</span>` : ''}</span>`;
+      return `<span class="exp-cmp ${pl && sp > pl ? 'over' : ''}" title="${label}: gasto ${money(sp, t.currency)} de ${money(pl, t.currency)} previstos">${icon} <b>${money(sp, t.currency)}</b>${pl ? ` <span class="muted">de ${money(pl, t.currency)}</span>` : ''}</span>`;
     }).filter(Boolean).join('');
     const extra = sumAmount(list.filter((e) => !EXP_PLAN[e.cat]));
     head = `
@@ -2163,7 +2178,7 @@ function panelGastos(t) {
         <div class="right"><div class="muted small">Previsto</div><div class="mid">${money(pd.total, t.currency)}</div></div>
       </div>
       <div class="bar ${spent > pd.total && pd.total > 0 ? 'over' : ''}" role="progressbar" aria-valuenow="${Math.round(pct)}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
-      ${cmp || extra ? `<div class="exp-cmps">${cmp}${extra ? `<span class="exp-cmp">🛍️⭐ <b>${money(extra, t.currency)}</b> <span class="muted">fora do previsto</span></span>` : ''}</div>` : ''}`;
+      ${cmp || extra ? `<div class="exp-cmps">${cmp}${extra ? `<span class="exp-cmp" title="Fotos, farmácia, compras, presentes e outros">➕ <b>${money(extra, t.currency)}</b> <span class="muted">fora do previsto</span></span>` : ''}</div>` : ''}`;
   }
 
   const form = `
@@ -2179,6 +2194,7 @@ function panelGastos(t) {
         </div>
         <input name="desc" placeholder="Descrição (opcional)" enterkeyhint="done" list="exp-descs">
         <div class="exp-suggs" data-exp-suggs>${expSuggestHtml(t)}</div>
+        ${paySeg(ui.expPay, 'exp-pay')}
         <div class="exp-submit">
           <label class="exp-when">Lançar em
             <select name="date" aria-label="Dia do gasto">${days.map((d) => `<option value="${d}" ${d === ui.expFormDay ? 'selected' : ''}>${dayLabel(t, d)}</option>`).join('')}</select>
@@ -2217,8 +2233,17 @@ function panelGastos(t) {
     <section class="card">
       <div class="section-head"><h2>Total na viagem</h2><b class="mid">${money(totalSpent, t.currency, true)}</b></div>
       ${byCat.length ? `<div class="chips">${byCat.map(([icon, label, v]) => `<span class="chip">${icon} ${h(label)} ${money(v, t.currency)}</span>`).join('')}</div>
+      ${payTotalsHtml(t)}
       <button class="link small" data-action="exp-day" data-date="all">Ver todos os lançamentos ›</button>` : '<p class="muted small">Os gastos lançados aparecem aqui e no Resumo, comparados ao previsto. Voos, hospedagem e aluguel do carro já contam como pagos.</p>'}
     </section>`}`;
+}
+
+// total por forma de pagamento (ex.: quanto foi no crédito, para a fatura)
+function payTotalsHtml(t) {
+  const rows = Object.entries(PAY_METHODS).map(([k, [icon, label]]) => [icon, label, sumAmount(t.expenses.filter((e) => e.pay === k))]).filter((x) => x[2] > 0);
+  const none = sumAmount(t.expenses.filter((e) => !PAY_METHODS[e.pay]));
+  if (!rows.length) return '';
+  return `<div class="pay-totals"><span class="muted small">Por pagamento:</span>${rows.map(([icon, label, v]) => `<span class="chip">${icon} ${label} <b>${money(v, t.currency)}</b></span>`).join('')}${none ? `<span class="chip muted">sem forma ${money(none, t.currency)}</span>` : ''}</div>`;
 }
 
 // Modal para alterar um gasto: valor, data, categoria e descrição (só grava no "Salvar").
@@ -2226,7 +2251,7 @@ function expenseDialog(t, ex) {
   document.getElementById('exp-dialog')?.remove();
   const days = tripDays(t);
   const dates = days.includes(ex.date) ? days : [ex.date, ...days];
-  const draft = { cat: ex.cat in EXP_CATS ? ex.cat : 'outros' };
+  const draft = { cat: ex.cat in EXP_CATS ? ex.cat : 'outros', pay: PAY_METHODS[ex.pay] ? ex.pay : '' };
   const dlg = document.createElement('dialog');
   dlg.id = 'exp-dialog';
   dlg.className = 'dialog';
@@ -2242,6 +2267,7 @@ function expenseDialog(t, ex) {
         ${Object.entries(EXP_CATS).map(([k, [icon, label]]) => `<button type="button" class="cat ${draft.cat === k ? 'active' : ''}" data-cat="${k}" role="radio" aria-checked="${draft.cat === k}"><span aria-hidden="true">${icon}</span>${label}</button>`).join('')}
       </div>
       <label>Descrição<input name="desc" value="${h(ex.desc || '')}" placeholder="${h(EXP_CATS[draft.cat][1])}" list="exp-descs"></label>
+      <div><span class="attr-label">Forma de pagamento</span>${paySeg(draft.pay, '')}</div>
       <div class="dialog-actions exp-dlg-actions">
         <button type="button" class="link danger" data-del>Apagar</button>
         <button class="btn" value="cancel">Cancelar</button>
@@ -2252,6 +2278,12 @@ function expenseDialog(t, ex) {
   const form = dlg.querySelector('form');
   dlg.addEventListener('click', async (e) => {
     if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close('cancel');
+    const pb = e.target.closest('[data-pay]');
+    if (pb) {
+      draft.pay = draft.pay === pb.dataset.pay ? '' : pb.dataset.pay;
+      dlg.querySelectorAll('.pay-btn').forEach((b) => { const on = b.dataset.pay === draft.pay; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+      return;
+    }
     const c = e.target.closest('[data-cat]');
     if (c) {
       draft.cat = c.dataset.cat;
@@ -2271,6 +2303,7 @@ function expenseDialog(t, ex) {
     if (amount <= 0) { toast('O valor precisa ser maior que zero.', 'warn'); return; }
     const before = { ...ex };
     Object.assign(ex, { amount: Math.round(amount * 100) / 100, date: form.date.value, cat: draft.cat, desc: form.desc.value.trim() });
+    if (draft.pay) ex.pay = draft.pay; else delete ex.pay;
     save();
     renderPanel();
     const moved = before.date !== ex.date;
@@ -3172,6 +3205,7 @@ document.addEventListener('submit', async (e) => {
     }
     const date = tripDays(t).includes(fd.date) ? fd.date : ui.expFormDay;
     const ex = { id: uid(), date, amount: Math.round(amount * 100) / 100, cat: ui.expCat, desc: (fd.desc || '').trim(), at: new Date().toISOString() };
+    if (PAY_METHODS[ui.expPay]) ex.pay = ui.expPay;
     t.expenses.push(ex);
     ui.expFormDay = date;
     save();
@@ -3783,6 +3817,12 @@ document.addEventListener('click', async (e) => {
       });
       { const sg = document.querySelector('[data-exp-suggs]'); if (sg) sg.innerHTML = expSuggestHtml(t); }
       return;
+    case 'exp-pay': {
+      ui.expPay = ui.expPay === el.dataset.pay ? '' : el.dataset.pay;
+      savePref('roteiro:expPay', ui.expPay);
+      document.querySelectorAll('.exp-form .pay-btn').forEach((b) => { const on = b.dataset.pay === ui.expPay; b.classList.toggle('active', on); b.setAttribute('aria-checked', on); });
+      return;
+    }
     case 'exp-sugg': {
       // preenche a descrição (e a categoria dela) sem apagar o valor digitado
       const f = document.querySelector('.exp-form');

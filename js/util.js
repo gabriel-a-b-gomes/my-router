@@ -351,12 +351,25 @@ export const catIcon = (c) => (CATEGORIES[c] || CATEGORIES.outro).split(' ')[0];
 // Categorias dos gastos lançados durante a viagem
 export const EXP_CATS = {
   comida: ['🍽️', 'Comida'],
+  passeios: ['🎟️', 'Passeios'],
+  passeio_fotos: ['📷', 'Passeio c/ fotos'],
+  dayuse: ['🏝️', 'Day use'],
+  transporte: ['🚇', 'Transporte'],
   combustivel: ['⛽', 'Combustível'],
   pedagio: ['🅿️', 'Pedágio/Estac.'],
-  passeios: ['🎟️', 'Passeios'],
-  transporte: ['🚇', 'Transporte'],
+  fotos: ['📸', 'Fotos'],
+  farmacia: ['💊', 'Farmácia'],
   compras: ['🛍️', 'Compras'],
+  presentes: ['🎁', 'Presentes'],
   outros: ['⭐', 'Outros'],
+};
+
+// Forma de pagamento de um gasto (opcional)
+export const PAY_METHODS = {
+  pix: ['⚡', 'Pix'],
+  debito: ['💳', 'Débito'],
+  credito: ['💳', 'Crédito'],
+  dinheiro: ['💵', 'Dinheiro'],
 };
 
 // ---------- custos ----------
@@ -422,7 +435,7 @@ export function carKm(trip, c) {
 export function tripSummary(trip) {
   const days = tripDays(trip).map((_, i) => plannedDay(trip, i));
   const exp = trip.expenses || [];
-  const spentCat = (cat) => sumAmount(exp.filter((e) => e.cat === cat));
+  const spentCat = (...cats) => sumAmount(exp.filter((e) => cats.includes(e.cat)));
   const sumDays = (k) => days.reduce((s, d) => s + d[k], 0);
 
   const cars = act(trip.cars);
@@ -444,10 +457,13 @@ export function tripSummary(trip) {
     ['pedagio', '🅿️ Pedágio e estacionamento', sumDays('parking') + tolls, spentCat('pedagio'), 'carro'],
     ['excedente', '📏 Km acima da franquia', excess, 0, 'carro'],
     ['comida', '🍽️ Comida', sumDays('food'), spentCat('comida'), 'dia'],
-    ['passeios', '🎟️ Passeios e ingressos', sumDays('tours'), spentCat('passeios'), 'dia'],
+    ['passeios', '🎟️ Passeios, ingressos e day use', sumDays('tours'), spentCat('passeios', 'passeio_fotos', 'dayuse'), 'dia'],
     ['transporte', '🚇 Transporte local', sumDays('transport'), spentCat('transporte'), 'dia'],
+    ['fotos', '📸 Fotos', 0, spentCat('fotos'), 'dia'],
+    ['farmacia', '💊 Farmácia', 0, spentCat('farmacia'), 'dia'],
     ['compras', '🛍️ Compras', num(trip.shoppingBudget), spentCat('compras'), 'dia'],
-    ['outros', '⭐ Outros', 0, spentCat('outros'), 'dia'],
+    ['presentes', '🎁 Presentes', 0, spentCat('presentes'), 'dia'],
+    ['outros', '⭐ Outros', 0, sumAmount(exp.filter((e) => e.cat === 'outros' || !(e.cat in EXP_CATS))), 'dia'],
   ].filter((r) => r[2] || r[3] || ['voos', 'hospedagem', 'comida'].includes(r[0]) || (r[0] === 'carro' && cars.length));
 
   const planned = rows.reduce((s, r) => s + r[2], 0);

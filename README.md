@@ -130,6 +130,8 @@ Celular e computador podem ficar abertos ao mesmo tempo.
 - **Todos:** o primeiro chip lista todos os gastos da viagem, agrupados por dia e com o subtotal de cada um, e mostra o total gasto contra o previsto dos dias.
 - **Alterar um gasto:** toque no lançamento para abrir o modal e mudar **valor, data, categoria e descrição**. Só grava ao tocar em **Salvar** (Cancelar descarta). **Apagar** também fica no modal.
 - **Desfazer:** depois de lançar, alterar ou apagar, o aviso traz o botão **Desfazer** por alguns segundos.
+- **Forma de pagamento:** Pix, Débito, Crédito ou Dinheiro, opcional (toque de novo para desmarcar). O app lembra a última usada. Ela aparece em cada lançamento, pode ser alterada no modal, e o card "Total na viagem" mostra **quanto foi em cada forma** (útil para conferir a fatura do cartão).
+- **Categorias:** Comida, Passeios, Passeio c/ fotos, Day use, Transporte, Combustível, Pedágio/Estac., Fotos, Farmácia, Compras, Presentes e Outros, em pílulas compactas. Day use e Passeio c/ fotos contam junto com **Passeios** no comparativo com o previsto. Fotos, Farmácia e Presentes têm linha própria no Resumo e aparecem como "fora do previsto" no dia.
 
 ### Timeline do dia: cartões compactos e edição em modal
 Na visão de um dia, cada passeio e restaurante aparece como um **cartão compacto**, só com o que importa no dia a dia:

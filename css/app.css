@@ -1190,3 +1190,29 @@ select.leg-mode.manual { border-color: var(--primary); color: var(--primary); fo
 .exp-form .cat span { font-size: 1.2rem; }
 .exp-when, .exp-submit .btn { flex: 1 1 140px; }
 @media (min-width: 900px) { .exp-form .cat { padding: .55rem .2rem; font-size: .75rem; } .exp-form .cat span { font-size: 1.35rem; } }
+
+/* ---------- v22: forma de pagamento ---------- */
+.pay-seg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .3rem; background: var(--surface-2); padding: 3px; border-radius: 999px; }
+.pay-btn {
+  font: 600 .8rem/1 var(--font-body); color: var(--muted); background: transparent; border: 0; cursor: pointer;
+  padding: .5rem .2rem; border-radius: 999px; white-space: nowrap; display: inline-flex; align-items: center; justify-content: center; gap: .2rem;
+}
+.pay-btn.active { background: var(--surface); color: var(--ink); box-shadow: var(--shadow); }
+.pay-btn.active span { filter: none; }
+@media (max-width: 360px) { .pay-btn span { display: none; } }
+.exp-dlg .pay-seg { margin-top: .35rem; }
+.pay-totals { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin-top: .3rem; }
+.pay-totals .chip b { font-weight: 700; }
+
+/* ---------- v22: categorias de gasto compactas (pílulas) ---------- */
+.exp-form .cat-grid, .exp-dlg .cat-grid { display: flex; flex-wrap: wrap; gap: .3rem; grid-template-columns: none; }
+.exp-form .cat, .exp-dlg .cat {
+  flex-direction: row; gap: .3rem; padding: .38rem .6rem; border-radius: 999px; border-width: 1.5px;
+  font: 600 .76rem/1.1 var(--font-body); white-space: nowrap; overflow: visible;
+}
+.exp-form .cat span, .exp-dlg .cat span { font-size: .95rem; line-height: 1; }
+@media (min-width: 900px) { .exp-form .cat { padding: .42rem .7rem; font-size: .8rem; } .exp-form .cat span { font-size: 1rem; } }
+.exp-form .cat-grid, .exp-dlg .cat-grid { gap: .25rem .22rem; }
+.exp-form .cat, .exp-dlg .cat { padding: .3rem .48rem; gap: .22rem; font-size: .72rem; border-width: 1px; }
+.exp-form .cat span, .exp-dlg .cat span { font-size: .85rem; }
+.exp-form .cat.active, .exp-dlg .cat.active { border-width: 1px; box-shadow: inset 0 0 0 1px var(--primary); }
