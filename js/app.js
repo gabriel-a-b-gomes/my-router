@@ -2,7 +2,7 @@ import {
   uid, h, num, money, attractionTotals, km, dur, fmtDate, fmtTime, localToday, daysBetween, tripDays, carOn, modeFor,
   dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, PAY_METHODS, plannedDay, spentOn,
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
-  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, MEALS, PRICE_TAGS, FOOD_STYLES,
+  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, dayAnchors, MEALS, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
   ensurePackages, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
   normText, cityOfTrip, sameCity, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
@@ -1921,14 +1921,35 @@ function panelRoteiro(t) {
       if (owner === 'return' && car?.returnAt) return ` <span class="muted">${fmtTime(car.returnAt)}${rf.beforeFlight ? ' · depois segue para o aeroporto' : ''}</span>`;
       // hotel: check-out no início do dia de saída; check-in e chegada prevista no fim do dia de entrada
       const ms = morningStay(t, date), ns = nightStay(t, date);
+      // transfer logo no início do dia (no mesmo hotel): uma linha só para check-out + transfer
+      const outAtStart = owner === 'start' && rf.owners[0]?.includes('transferOut');
+      if (outAtStart) return ` <span class="muted">· ${ms?.checkoutTime ? `check-out até ${h(ms.checkoutTime)} · ` : ''}${timeNote('transferOut').replace(/^ <span class="muted">· /, '').replace(/<\/span>$/, '')}</span>`;
       if (owner === 'start' && ms && ms.checkout === date && ms.checkoutTime && rf.start?.icon === '🏨') return ` <span class="muted">· check-out até ${h(ms.checkoutTime)}</span>`;
+      const checkinBits = (st) => [st.checkinTime ? `check-in ${h(st.checkinTime)}` : '', st.arrivalTime ? `chegada prevista ${h(st.arrivalTime)}` : ''].filter(Boolean);
+      // transfer da hospedagem: chegada (deixar as malas) e saída (pegar as malas)
+      if (owner === 'transferIn' && (rf.transferIn || rf.hop)) {
+        const st = rf.transferIn || rf.hop.to;
+        const time = rf.hop ? rf.hop.from.transferOutTime : st.transferInTime;
+        const bits = [rf.hop ? '🚐 chegada do transfer' : time ? `🚐 transfer ${h(time)}` : '🚐 transfer', ...checkinBits(st), 'deixar as malas'];
+        return ` <span class="muted">· ${bits.join(' · ')}</span>`;
+      }
+      if (owner === 'transferOut' && (rf.transferOut || rf.hop)) {
+        const st = rf.transferOut || rf.hop.from;
+        const time = st.transferOutTime;
+        const dest = rf.hop ? ` para ${h(rf.hop.to.name || 'a próxima hospedagem')}` : '';
+        const atStart = rf.owners.some((o) => o.includes('start') && o.includes('transferOut')); // o check-out já aparece no início do dia
+        return ` <span class="muted">· ${rf.hop && st.checkoutTime && !atStart ? `check-out até ${h(st.checkoutTime)} · ` : ''}pegar as malas · 🚐 transfer${time ? ` ${h(time)}` : ''}${dest}</span>`;
+      }
       if (owner === 'end' && ns && ns.checkin === date && rf.end?.icon === '🏨') {
-        const bits = [ns.checkinTime ? `check-in ${h(ns.checkinTime)}` : '', ns.arrivalTime ? `chegada prevista ${h(ns.arrivalTime)}` : ''].filter(Boolean);
+        if (rf.transferIn || rf.hop) return ' <span class="muted">· volta para a hospedagem</span>';
+        const bits = checkinBits(ns);
         return bits.length ? ` <span class="muted">· ${bits.join(' · ')}</span>` : '';
       }
       return '';
     };
     const itemHtml = (it) => {
+      // saída do hotel no mesmo ponto do início do dia: já aparece na linha do início
+      if (it.kind === 'anchor' && it.owner === 'transferOut' && rf.owners[0]?.includes('start') && rf.owners[0].includes('transferOut')) return '';
       if (it.kind === 'anchor') {
         // ponto repetido (ex.: retirada no próprio aeroporto): sem trecho antes dele
         const merged = rf.owners.find((o) => o.includes(it.owner) && o[0] !== it.owner);
@@ -2392,8 +2413,60 @@ function flightCard(t, f) {
     </article>`;
 }
 
+// De onde/para onde vai o transfer da hospedagem (aeroporto do voo do dia ou hotel anterior/seguinte)
+function transferEnds(t, s) {
+  const ci = s.checkin ? dayAnchors(t, s.checkin) : {};
+  const co = s.checkout ? dayAnchors(t, s.checkout) : {};
+  const from = ci.start && !(hasPos(s) && Math.abs(ci.start.lat - s.lat) < 1e-5 && Math.abs(ci.start.lng - s.lng) < 1e-5) ? ci.start.name : '';
+  const to = co.end && !(hasPos(s) && Math.abs(co.end.lat - s.lat) < 1e-5 && Math.abs(co.end.lng - s.lng) < 1e-5) ? co.end.name : '';
+  return { from, to };
+}
+function transferFields(t, s) {
+  const { from, to } = transferEnds(t, s);
+  const cc = t.currency;
+  const block = (dir) => {
+    const tr = stayTransfer(t, s, dir); // entre hospedagens, a chegada aponta para a saída da anterior
+    const o = tr.owner, d = tr.dir;
+    const isIn = dir === 'In';
+    const route = isIn ? (from ? `${h(from)} → ${h(s.name || 'hospedagem')}` : '') : (to ? `${h(s.name || 'hospedagem')} → ${h(to)}` : '');
+    const mirror = tr.linked
+      ? `<span class="transfer-link">🔗 ${isIn ? `Mesmo transfer da saída de <b>${h(tr.linked.name || 'hospedagem anterior')}</b>` : `Aparece também como chegada em <b>${h(tr.linked.name || 'próxima hospedagem')}</b>`}. Alterar aqui ou lá muda o mesmo transfer.</span>`
+      : '';
+    const help = tr.linked
+      ? 'No dia da troca de hotel, vai de uma hospedagem à outra no horário do transfer (sem horário, logo após o check-out); os passeios do dia seguem a partir da nova hospedagem.'
+      : isIn
+        ? 'No roteiro do check-in, vai direto à hospedagem deixar as malas (de transfer) e os passeios saem de lá.'
+        : 'No dia do check-out, depois dos passeios volta à hospedagem pegar as malas e segue de transfer.';
+    return `
+      <div class="transfer-box ${tr.on ? 'on' : ''}">
+        <label class="check">
+          <input type="checkbox" data-bind="stay:${o.id}.transfer${d}" data-type="check" data-rerender ${tr.on ? 'checked' : ''}>
+          <span><b>${isIn ? '🛬 Transfer de chegada' : '🛫 Transfer de saída'}</b>
+          <small>${route ? `${route}. ` : ''}${help}${!route ? ` <span class="warn">${isIn ? 'Cadastre o voo de chegada (com aeroporto no mapa) ou a hospedagem anterior para traçar o caminho.' : 'Cadastre o voo de volta (com aeroporto no mapa) ou a próxima hospedagem para traçar o caminho.'}</span>` : ''}</small>
+          ${mirror}</span>
+        </label>
+        ${tr.on ? `<div class="form-grid transfer-fields">
+          ${inp(`stay:${o.id}.transfer${d}Price`, `Valor (${cc})`, o[`transfer${d}Price`], 'number', 'data-rerender')}
+          ${inp(`stay:${o.id}.transfer${d}Time`, 'Horário', o[`transfer${d}Time`], 'time', 'data-rerender')}
+          ${inp(`stay:${o.id}.transfer${d}Note`, 'Empresa / contato', o[`transfer${d}Note`], 'text', 'placeholder="Ex.: Translado Sol, (82) 9…"', 'span2')}
+        </div>` : ''}
+      </div>`;
+  };
+  return `
+    <h3 class="sub-h">🚐 Transfer</h3>
+    <div class="checks">${block('In')}${block('Out')}</div>
+    <p class="muted small">O valor entra no Resumo junto com as reservas (como já pago) e no custo do pacote. Numa troca de hotel, conta uma vez só.</p>`;
+}
+
 function stayCard(t, s) {
   const nights = s.checkin && s.checkout ? Math.max(0, daysBetween(s.checkin, s.checkout)) : 0;
+  const chip = (dir, icon) => {
+    const x = stayTransfer(t, s, dir);
+    if (!x.on) return '';
+    return `${icon} transfer${x.price ? ` ${money(x.price, t.currency)}` : ''}${x.time ? ` · ${h(x.time)}` : ''}${dir === 'In' && x.linked ? ` · de ${h(x.linked.name || 'hotel anterior')}` : ''}${dir === 'Out' && x.linked ? ` · para ${h(x.linked.name || 'próximo hotel')}` : ''}`;
+  };
+  const tr = [chip('In', '🛬'), chip('Out', '🛫')].filter(Boolean);
+  const ownTransfer = transferCostOf(act(t.stays), s);
   const early = s.arrivalTime && s.checkinTime && s.arrivalTime < s.checkinTime;
   const times = [
     s.checkinTime ? `🛎️ check-in ${h(s.checkinTime)}` : '',
@@ -2408,10 +2481,14 @@ function stayCard(t, s) {
           <b>${h(s.name || 'Hospedagem sem nome')}</b>
           <div class="muted small">${s.checkin ? `${fmtDate(s.checkin)} → ${fmtDate(s.checkout)}` : 'sem datas'}${nights ? ` · ${nights} noite${nights > 1 ? 's' : ''}` : ''}${hasPos(s) ? '' : ' · <span class="warn">fora do mapa</span>'}</div>
         </div>
-        <b>${num(s.price) ? money(s.price, t.currency) : ''}</b>
+        <div class="res-price">
+          <b>${num(s.price) ? money(s.price, t.currency) : ''}</b>
+          ${ownTransfer ? `<small class="muted">+ ${money(ownTransfer, t.currency)} transfer</small>` : ''}
+        </div>
       </div>
-      ${times.length || safeUrl(s.url) ? `<div class="res-times">${times.map((x) => `<span class="res-time">${x}</span>`).join('')}${resLink(s.url)}</div>` : ''}
-      ${early ? `<div class="hint small">⏰ Você chega às ${h(s.arrivalTime)}, antes do check-in (${h(s.checkinTime)}). Vale pedir early check-in ou guardar as malas.</div>` : ''}
+      ${times.length || tr.length ? `<div class="res-times">${times.map((x) => `<span class="res-time">${x}</span>`).join('')}${tr.map((x) => `<span class="res-time res-transfer">${x}</span>`).join('')}</div>` : ''}
+      ${early ? `<div class="hint small res-hint">⏰ Você chega às ${h(s.arrivalTime)}, antes do check-in (${h(s.checkinTime)}). Vale pedir early check-in ou guardar as malas.</div>` : ''}
+      ${safeUrl(s.url) ? `<div class="res-links">${resLink(s.url)}</div>` : ''}
       ${editBlock(`stay-${s.id}`, 'Editar hospedagem', `
         <div class="form-grid">
           ${inp(`stay:${s.id}.name`, 'Nome', s.name, 'text', 'data-rerender')}
@@ -2425,7 +2502,8 @@ function stayCard(t, s) {
           ${linkField('stay', s)}
           ${addressField(t, 'stay', s, '', 'Endereço', 'Rua, número, cidade')}
         </div>
-        <button class="link danger" data-action="del-stay" data-id="${s.id}">Remover hospedagem</button>`, !s.name || !hasPos(s))}
+        ${transferFields(t, s)}
+        <div class="edit-foot"><button class="link danger" data-action="del-stay" data-id="${s.id}">Remover hospedagem</button></div>`, !s.name || !hasPos(s))}
     </article>`;
 }
 

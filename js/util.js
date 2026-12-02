@@ -68,6 +68,24 @@ export function tripDays(trip) {
 export const morningStay = (trip, date) => act(trip.stays).find((s) => s.checkin && s.checkout && s.checkin < date && s.checkout >= date);
 export const nightStay = (trip, date) => act(trip.stays).find((s) => s.checkin && s.checkout && s.checkin <= date && s.checkout > date);
 
+// Transfer da hospedagem: chegada (aeroporto → hospedagem) e saída (hospedagem → aeroporto).
+// Troca de hotel (check-out de A no dia do check-in de B): é UM transfer só, guardado na saída
+// de A; a chegada de B mostra esse mesmo transfer (espelhado) e o valor conta uma vez.
+export const prevStay = (stays, s) => (s.checkin ? (stays || []).find((x) => x !== s && x.checkout === s.checkin && x.active !== false) : null);
+export const nextStay = (stays, s) => (s.checkout ? (stays || []).find((x) => x !== s && x.checkin === s.checkout && x.active !== false) : null);
+/** Transfer de uma hospedagem numa direção ('In' | 'Out'): {owner, dir, linked, on, price, time, note}.
+ *  owner/dir dizem onde o dado está guardado (para editar); linked = a outra hospedagem da troca. */
+export function stayTransfer(trip, s, dir) {
+  const stays = act(trip.stays);
+  let owner = s, d = dir, linked = null;
+  if (dir === 'In') { const p = prevStay(stays, s); if (p) { owner = p; d = 'Out'; linked = p; } }
+  else linked = nextStay(stays, s);
+  return { owner, dir: d, linked, on: !!owner[`transfer${d}`], price: num(owner[`transfer${d}Price`]), time: owner[`transfer${d}Time`] || '', note: owner[`transfer${d}Note`] || '' };
+}
+/** Valor de transfer que pertence a esta hospedagem (a chegada vinda de outra hospedagem é da anterior). */
+export const transferCostOf = (stays, s) => (s.transferIn && !prevStay(stays, s) ? num(s.transferInPrice) : 0) + (s.transferOut ? num(s.transferOutPrice) : 0);
+export const transferCost = (s) => transferCostOf([], s);
+
 // Carro alugado disponível neste dia (da retirada até a devolução, inclusive).
 export const carOn = (trip, date) =>
   act(trip.cars).find((c) => c.pickupAt && c.returnAt && c.pickupAt.slice(0, 10) <= date && c.returnAt.slice(0, 10) >= date);
@@ -218,6 +236,16 @@ export function dayPlan(trip, i) {
 
   const places = dayPlaces(trip, i).map((p) => ({ ...p, owner: p.id, kind: 'place' }));
   const mid = [...places];
+  // Transfer de chegada: logo depois do desembarque (ou da saída do hotel anterior) vai para a
+  // hospedagem deixar as malas; de lá seguem os passeios. Igual à retirada do carro.
+  const nsT = nightStay(trip, date), msT = morningStay(trip, date);
+  const staysA = act(trip.stays);
+  // troca de hotel no dia: um transfer só, de A (pegar as malas) para B (deixar as malas)
+  const hop = msT && nsT && msT !== nsT && msT.checkout === date && nsT.checkin === date && msT.transferOut && hasPos(msT) && hasPos(nsT) && !samePos(msT, nsT) ? { from: msT, to: nsT } : null;
+  const tIn = !hop && nsT?.transferIn && nsT.checkin === date && !prevStay(staysA, nsT) && hasPos(nsT) && a.start && !samePos(a.start, nsT) && !(afterFlight && pickup) ? nsT : null;
+  // Transfer de saída: depois dos passeios, volta à hospedagem (malas) e segue de transfer.
+  const tOut = !hop && msT?.transferOut && msT.checkout === date && !nextStay(staysA, msT) && hasPos(msT) && a.end && !samePos(a.end, msT) && !beforeFlight ? msT : null;
+  if (tIn) mid.unshift({ lat: tIn.lat, lng: tIn.lng, name: tIn.name || 'Hospedagem', icon: '🏨', owner: 'transferIn', kind: 'anchor', transfer: 'in' });
   if (pickup) {
     const k = afterFlight ? 0 : slotByTime(places, fmtTime(car.pickupAt), 0);
     mid.splice(k, 0, { ...pickup, owner: 'pickup', kind: 'anchor' });
@@ -228,6 +256,16 @@ export function dayPlan(trip, i) {
     if (!beforeFlight && k < placesOnly.length) k = mid.indexOf(placesOnly[k]);
     else k = mid.length;
     mid.splice(k, 0, { ...ret, owner: 'return', kind: 'anchor' });
+  }
+  if (tOut) mid.push({ lat: tOut.lat, lng: tOut.lng, name: tOut.name || 'Hospedagem', icon: '🏨', owner: 'transferOut', kind: 'anchor', transfer: 'out' });
+  if (hop) {
+    // no horário do transfer (sem horário: no começo do dia, logo após o check-out)
+    const placesOnly = mid.filter((x) => x.kind === 'place');
+    const k = slotByTime(placesOnly, hop.from.transferOutTime, 0);
+    const at = k < placesOnly.length ? mid.indexOf(placesOnly[k]) : mid.length;
+    mid.splice(at, 0,
+      { lat: hop.from.lat, lng: hop.from.lng, name: hop.from.name || 'Hospedagem', icon: '🏨', owner: 'transferOut', kind: 'anchor', transfer: 'out' },
+      { lat: hop.to.lat, lng: hop.to.lng, name: hop.to.name || 'Hospedagem', icon: '🏨', owner: 'transferIn', kind: 'anchor', transfer: 'in' });
   }
   const items = [
     ...(a.start ? [{ ...a.start, owner: 'start', kind: 'anchor' }] : []),
@@ -273,14 +311,15 @@ export function dayPlan(trip, i) {
   for (let k = 0; k < points.length - 1; k++) {
     let auto;
     const carLeg = k >= carFrom && k + 1 <= carUntil;
-    if (carLeg) auto = 'rental';
+    if (owners[k + 1].includes('transferIn') || owners[k].includes('transferOut')) auto = 'transfer';
+    else if (carLeg) auto = 'rental';
     else if (airport[k] || airport[k + 1]) auto = 'transfer';
     else auto = MODE_CAT[trip.mode] || 'foot';
     let cat = chosen(k) || auto;
     if (cat === 'rental' && !carLeg) cat = 'drive'; // sem carro alugado nesse trecho
     legs.push({ cat, auto, manual: cat !== auto, carLeg });
   }
-  return { date, car, items, points, owners, legs, start: a.start, end: a.end, pickup, ret, afterFlight, beforeFlight };
+  return { date, car, items, points, owners, legs, start: a.start, end: a.end, pickup, ret, afterFlight, beforeFlight, transferIn: tIn, transferOut: tOut, hop };
 }
 
 // Distância do voo em linha reta entre os aeroportos (km), quando os dois estão no mapa.
@@ -447,11 +486,14 @@ export function tripSummary(trip) {
   const tolls = cars.reduce((s, c) => s + num(c.tolls), 0);
   const flights = act(trip.flights).reduce((s, f) => s + num(f.price), 0);
   const stays = act(trip.stays).reduce((s, x) => s + num(x.price), 0);
+  const staysList = act(trip.stays);
+  const transfers = staysList.reduce((s, x) => s + transferCostOf(staysList, x), 0);
 
   // [chave, rótulo, previsto, gasto, grupo]
   const rows = [
     ['voos', '✈️ Voos', flights, flights, 'reservas'],
     ['hospedagem', '🏨 Hospedagem', stays, stays, 'reservas'],
+    ['transfer', '🚐 Transfers', transfers, transfers, 'reservas'],
     ['carro', '🚗 Aluguel do carro', rental, rental, 'reservas'],
     ['combustivel', '⛽ Combustível', fuel, spentCat('combustivel'), 'carro'],
     ['pedagio', '🅿️ Pedágio e estacionamento', sumDays('parking') + tolls, spentCat('pedagio'), 'carro'],
@@ -469,7 +511,7 @@ export function tripSummary(trip) {
   const planned = rows.reduce((s, r) => s + r[2], 0);
   const spent = rows.reduce((s, r) => s + r[3], 0);
   const kmCar = kms.reduce((s, k) => s + k.total, 0);
-  return { rows, planned, spent, days, km: kmSummary(trip), kmCar, kms, prepaid: flights + stays + rental };
+  return { rows, planned, spent, days, km: kmSummary(trip), kmCar, kms, prepaid: flights + stays + transfers + rental };
 }
 
 export function newTrip(fields) {
@@ -533,6 +575,16 @@ export function normalizeTrip(t) {
     c.excessKmPrice ??= 0;
     c.protectionName ??= '';
   }
+  // transfer entre hospedagens marcado na chegada da seguinte: passa para a saída da anterior (um só)
+  for (const st of t.stays) {
+    const p = prevStay(t.stays, st);
+    if (!p || !st.transferIn) continue;
+    if (!p.transferOut) {
+      p.transferOut = true;
+      for (const f of ['Price', 'Time', 'Note']) if (st[`transferIn${f}`] != null && st[`transferIn${f}`] !== '') p[`transferOut${f}`] = st[`transferIn${f}`];
+    }
+    for (const f of ['', 'Price', 'Time', 'Note']) delete st[`transferIn${f}`];
+  }
   return t;
 }
 
@@ -573,7 +625,7 @@ export function clonePackageData(data) {
 // Total das reservas de um pacote (voos + hospedagem + aluguel)
 export function packageCost(t, pkg) {
   const d = packageData(t, pkg);
-  return d.flights.reduce((s, f) => s + num(f.price), 0) + d.stays.reduce((s, x) => s + num(x.price), 0)
+  return d.flights.reduce((s, f) => s + num(f.price), 0) + d.stays.reduce((s, x) => s + num(x.price) + transferCostOf(d.stays, x), 0)
     + d.cars.reduce((s, c) => s + carRental(c).total, 0);
 }
 

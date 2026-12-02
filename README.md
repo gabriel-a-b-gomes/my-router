@@ -95,6 +95,14 @@ Em cada hospedagem dá para informar o **horário do check-in**, o **horário do
 - O cartão mostra os três horários. Se você chega **antes do check-in**, aparece um aviso para pedir early check-in ou guardar as malas.
 - No roteiro, o hotel do dia de entrada mostra "check-in 15:00 · chegada prevista 13:30", e o do dia de saída mostra "check-out até 11:00".
 
+### Transfer da hospedagem
+Na edição da hospedagem, a seção **🚐 Transfer** tem duas opções, cada uma com valor, horário e empresa/contato:
+- **🛬 Transfer de chegada:** no dia do check-in, o roteiro vai do aeroporto (ou do hotel anterior) **direto para a hospedagem deixar as malas**, num trecho de transfer, e os passeios do dia saem de lá. É igual à retirada do carro logo após o desembarque.
+- **🛫 Transfer de saída:** no dia do check-out, depois dos passeios o roteiro **volta à hospedagem pegar as malas** e segue de transfer até o aeroporto (ou o próximo hotel).
+- A origem e o destino aparecem na própria opção (ex.: "Aeroporto MCZ → Pousada Mar Azul"). Eles vêm do voo do dia (com aeroporto no mapa) ou da hospedagem anterior/seguinte.
+- **Troca de hotel:** quando o check-out de uma hospedagem é no mesmo dia do check-in da seguinte, a **saída de uma e a chegada da outra são o mesmo transfer**. Ele aparece espelhado nos dois cartões (🔗), e editar ou desmarcar em qualquer um muda o mesmo valor, horário e contato. O valor conta uma vez só. No roteiro desse dia: hotel anterior (pegar as malas) → 🚐 → novo hotel (deixar as malas) → passeios. O transfer acontece no horário informado (passeios antes desse horário ficam antes dele) ou, sem horário, logo após o check-out.
+- O valor aparece no cartão ("+ R$ 170 transfer"), entra no **Resumo** como "🚐 Transfers", junto com as reservas (como já pago), e no custo do pacote.
+
 ### Link da reserva
 Hospedagem, voo e aluguel de carro têm o campo **Link da reserva**. Cole o endereço (pode ser sem o "https://") e o cartão ganha o botão **🔗 Abrir reserva**. Só links http/https são aceitos.
 - No voo, o botão **🔗 Reserva** fica no canhoto do bilhete, abaixo do preço.
