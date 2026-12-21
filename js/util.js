@@ -619,9 +619,30 @@ export function clonePackageData(data) {
     x.id = uid();
     delete x.group; delete x.active;
     if (x.addons) x.addons = x.addons.map((a) => ({ ...a, id: uid() }));
+    if (x.alts) x.alts = x.alts.map((a) => ({ ...a, id: uid() }));
   }
   return copy;
 }
+// ---------- opções de hospedagem por período ----------
+// Cada estadia guarda as outras opções em s.alts. O período (datas, chegada, transfers) é da estadia;
+// trocar de opção só troca os dados do hotel.
+export const STAY_HOTEL_KEYS = ['name', 'address', 'lat', 'lng', 'price', 'url', 'code', 'checkinTime', 'checkoutTime', 'note'];
+export const hotelOf = (s) => Object.fromEntries(STAY_HOTEL_KEYS.filter((k) => s[k] !== undefined && s[k] !== null && s[k] !== '').map((k) => [k, s[k]]));
+/** Escolhe a opção `altId`; a hospedagem que estava escolhida vira opção. Retorna o id dela (para desfazer). */
+export function useStayOption(s, altId) {
+  const alt = (s.alts || []).find((a) => a.id === altId);
+  if (!alt) return null;
+  const prev = { id: uid(), ...hotelOf(s) };
+  for (const k of STAY_HOTEL_KEYS) {
+    if (alt[k] !== undefined && alt[k] !== null && alt[k] !== '') s[k] = alt[k];
+    else if (k === 'price') s[k] = 0;
+    else if (k === 'lat' || k === 'lng') s[k] = null;
+    else delete s[k];
+  }
+  s.alts = s.alts.map((a) => (a === alt ? prev : a));
+  return prev.id;
+}
+
 // Total das reservas de um pacote (voos + hospedagem + aluguel)
 export function packageCost(t, pkg) {
   const d = packageData(t, pkg);
@@ -661,7 +682,53 @@ export function simulate(trip, choices) {
 // Itens: {id, name, city, address, lat, lng, costPP, price, style, note, url, addedAt}
 export const normText = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 // cidade de uma viagem: a primeira parte do destino ("Maceió, AL" → "Maceió")
-export const cityOfTrip = (t) => String(t?.destination || '').split(/[,–-]/)[0].trim();
+// ---------------------------------------------------------------- multidestino
+// t.dests = [{id, name, from, to, lat?, lng?}] (datas inclusivas). Sem t.dests: um destino só (t.destination / t.center).
+// Num dia de troca (saída de A = chegada em B) o dia é de B: é onde se dorme.
+export const placeName = (s) => String(s || '').split(/[,–-]/)[0].trim();
+export const isMulti = (t) => Array.isArray(t?.dests) && t.dests.length > 1;
+export function tripDests(t) {
+  if (Array.isArray(t?.dests) && t.dests.length) return [...t.dests].sort((a, b) => (a.from || '9').localeCompare(b.from || '9'));
+  return [{ id: 'main', name: t?.destination || '', from: t?.startDate, to: t?.endDate, ...(hasPos(t?.center) ? { lat: t.center.lat, lng: t.center.lng } : {}) }];
+}
+export function destOn(t, date) {
+  let hit = null;
+  for (const d of tripDests(t)) if (d.from && d.to && date >= d.from && date <= d.to) hit = d;
+  return hit;
+}
+/** Destino de onde se sai num dia de troca (ou null). */
+export function destLeaving(t, date) {
+  const ds = tripDests(t).filter((d) => d.from && d.to && date >= d.from && date <= d.to);
+  return ds.length > 1 ? ds[0] : null;
+}
+export const destTitle = (t) => (isMulti(t) ? tripDests(t).map((d) => placeName(d.name)).filter(Boolean).join(' → ') : placeName(t?.destination));
+export const destFull = (t) => (isMulti(t) ? tripDests(t).map((d) => placeName(d.name)).filter(Boolean).join(' → ') : String(t?.destination || ''));
+export const cityOfTrip = (t, date) => placeName((date && destOn(t, date)?.name) || tripDests(t)[0]?.name || t?.destination);
+/** Dias da viagem sem destino e dias com destinos demais (mais que uma troca). */
+export function destIssues(t) {
+  if (!isMulti(t)) return { gaps: [], overlaps: [], outside: [] };
+  const days = tripDays(t);
+  const ds = tripDests(t);
+  const cover = (d) => ds.filter((x) => x.from && x.to && d >= x.from && d <= x.to).length;
+  return {
+    gaps: days.filter((d) => cover(d) === 0),
+    overlaps: days.filter((d) => cover(d) > 2 || (cover(d) === 2 && !ds.some((x) => x.to === d))),
+    outside: ds.filter((x) => (x.from && t.startDate && x.from < t.startDate) || (x.to && t.endDate && x.to > t.endDate)),
+  };
+}
+/** Mantém t.destination / t.center coerentes com a lista (para telas e versões antigas). */
+export function syncDests(t) {
+  if (!Array.isArray(t.dests)) return;
+  if (t.dests.length <= 1) {
+    const d = t.dests[0];
+    if (d) { t.destination = d.name; t.center = hasPos(d) ? { lat: d.lat, lng: d.lng } : null; }
+    delete t.dests;
+    return;
+  }
+  t.destination = destFull(t);
+  const first = tripDests(t).find(hasPos);
+  t.center = first ? { lat: first.lat, lng: first.lng } : null;
+}
 export const sameCity = (a, b) => !!normText(a) && normText(a) === normText(b);
 const LIB_FIELDS = ['name', 'address', 'lat', 'lng', 'costPP', 'price', 'style', 'note', 'url'];
 

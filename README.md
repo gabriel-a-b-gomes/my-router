@@ -392,3 +392,32 @@ supabase.sql          tabela do banco
 - Mostrar o gasto por pessoa e quem pagou (dividir a conta).
 - Anexar a foto do comprovante a cada gasto.
 - Trazer de volta, como opções, o Google Places e a IA.
+
+## Planos, comparar e Modo Viajar
+
+- **Plano × viagem definitiva**: ao criar, escolha "Plano" para viagens em estudo. Planos não aparecem em *Minhas viagens* nem no destaque; ficam na aba **Planos** da tela inicial. Pelo menu ⋯ (ou em Reservas → Gerenciar viagem) dá para tornar um plano definitivo, e vice-versa.
+- **Comparar viagens** (`#/comparar`): escolha de 2 a 4 viagens ou planos e veja lado a lado o previsto (total, por pessoa, por dia), custos por categoria, km de avião/terra/carro, dias e passeios. O menor valor de cada linha fica em verde e o maior em vermelho.
+- **Modo Viajar**: cada viagem tem dois modos no topo. *Planejar* (Roteiro, Reservas, Resumo) e *Viajar* (Hoje, Gastos, Malas), com cor própria. Durante a viagem ela já abre em **Hoje**: próxima parada, chuva, gasto do dia e atalhos.
+- **Malas por pessoa**: cada pessoa tem uma ou mais malas (de mão, despachada, mochila, outra), cada uma com sua checklist. Os itens se dividem sozinhos (documentos, eletrônicos e remédios na mala de mão/mochila, roupas na despachada); ⇄ troca um item de mala. A mala antiga vira a "Mala" da 1ª pessoa, com o que já estava marcado.
+- **Gastos com pessoas**: em cada gasto, *quem pagou* e *dividir entre*. A visão **Divisão** mostra quanto cada um pagou, a parte de cada um e o acerto com o menor número de pagamentos. Reservas não entram na divisão.
+- **Planilha de gastos**: tabela editável direto na célula (Enter desce uma linha), com filtros por dia, categoria, pagamento e pessoa, busca, ordenação, total e exportação **CSV** (abre no Excel e no Google Planilhas).
+- Dados novos na viagem: `plan`, `people`, `bags`, `packing.assign`; nos gastos, `payer` e `split`. Tudo entra no sincronismo entre aparelhos.
+
+## Multidestino
+
+- Em **Planejar → Reservas**, toque em *"Vai passar por mais de uma cidade? Ativar multidestino"*. A viagem mantém as datas gerais (início e fim) e ganha uma lista de destinos, cada um com **data de chegada e de saída**. No dia da troca vale a cidade nova (é onde se dorme).
+- Ao adicionar um destino, as datas do último são divididas ao meio; depois é só ajustar. O app avisa dias sem destino, destinos sobrepostos e datas fora da viagem.
+- Cada destino é localizado no mapa. Ele serve de referência para a previsão do tempo (quando o dia não tem hotel), para as buscas de lugares, atrações, hotéis e carro daquele dia, e para a cidade dos restaurantes em *Meus restaurantes*.
+- O roteiro mostra os dias agrupados por cidade, e o dia de troca aparece como "A → B". O título da viagem vira a rota (ex.: Barreirinhas → Atins → Jericoacoara). O Resumo ganha a tabela **Por destino** (noites, passeios, hospedagem e dia a dia).
+- Removendo destinos até sobrar um, a viagem volta a ter um destino só.
+- Dados: `t.dests = [{id, name, from, to, lat, lng}]`; `t.destination` e `t.center` continuam preenchidos (rota e 1º destino), para compatibilidade.
+
+## Opções de hospedagem
+
+- Em cada hospedagem (Planejar → Reservas), **"＋ Outra opção para este período"** cadastra outros hotéis para as mesmas datas: nome, preço total, link, endereço, horários e observação.
+- A lista mostra a escolhida, o valor por noite e a diferença de preço de cada opção. Um toque numa opção a escolhe: preço, mapa, rotas e total do pacote mudam na hora, e a que estava escolhida vira opção. O aviso tem **Desfazer**.
+- O período (datas, previsão de chegada e transfers) é da estadia e não muda ao trocar de hotel.
+- As opções são localizadas no mapa em segundo plano, perto do destino daquele período.
+- Os pacotes continuam valendo: copiar um pacote leva as opções junto. Use pacotes para trocar tudo de uma vez (voos + hotéis + carro) e as opções para comparar hotéis de um período.
+- Dados: `stay.alts = [{id, name, price, url, address, lat, lng, checkinTime, checkoutTime, note}]`.
+

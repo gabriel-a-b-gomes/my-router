@@ -165,6 +165,17 @@ export function ensurePacking(t) {
   return pk;
 }
 
+/** Itens do básico + dos tipos escolhidos, sem repetir: [{key, cat, text, qty}]. */
+export function templateItems(types, days) {
+  const seen = new Map();
+  for (const type of ['base', ...(types || [])]) {
+    for (const [cat, key, text, qtyFn] of ITEMS[type] || []) {
+      if (!seen.has(key)) seen.set(key, { key, cat, text, qty: qtyFn ? qtyFn(days) : null });
+    }
+  }
+  return [...seen.values()];
+}
+
 /**
  * Lista montada: itens do básico + dos tipos escolhidos (sem repetir) + itens próprios.
  * Retorna {groups: [{cat, label, items:[{key, text, qty, done, custom}]}], total, done, hidden}.
