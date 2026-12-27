@@ -1477,3 +1477,52 @@ button.stay-opt-main:hover .opt-radio { border-color: var(--primary); }
 .opt-add-row.compact .opt-plus { width: 22px; height: 22px; font-size: .8rem; }
 .res-card > .stay-opts + .edit { margin-top: .9rem; }
 .stay-opt-form .form-grid { margin-top: .4rem; }
+
+/* ---------- v27: atrações opcionais, taxas, navegação entre dias ---------- */
+.opt-plus-tag { display: inline-block; font-size: .78rem; font-weight: 700; color: var(--warn); white-space: nowrap; }
+td .opt-plus-tag { display: block; font-weight: 600; margin-top: .1rem; }
+.sum-side .opt-plus-tag { font-size: .74rem; }
+.big-plus { font-size: .5em; font-weight: 700; color: var(--warn); margin-left: .4rem; white-space: nowrap; vertical-align: middle; }
+
+/* taxas */
+.fee-card { padding: .4rem .5rem; }
+.fee-list { list-style: none; margin: 0; padding: 0; }
+.fee-row { display: flex; align-items: center; gap: .5rem; padding: .45rem .3rem; border-bottom: 1px solid var(--border); }
+.fee-icon { font-size: 1.2rem; width: 34px; height: 34px; display: grid; place-items: center; border-radius: 10px; background: var(--primary-soft); flex: none; }
+.fee-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: .1rem; background: none; border: 0; padding: .2rem; text-align: left; color: var(--ink); font: inherit; cursor: pointer; border-radius: 8px; }
+.fee-main:hover b { color: var(--primary); }
+.fee-main b { font-size: .92rem; }
+.fee-main small { font-size: .76rem; overflow: hidden; text-overflow: ellipsis; }
+.fee-value { display: flex; flex-direction: column; align-items: flex-end; gap: .2rem; flex: none; font-variant-numeric: tabular-nums; }
+.fee-paid { font: 700 .7rem/1 var(--font-body); padding: .25rem .5rem; border-radius: 999px; cursor: pointer; border: 1.5px solid var(--border); background: transparent; color: var(--warn); }
+.fee-paid.on { border-color: transparent; background: color-mix(in srgb, var(--ok) 16%, transparent); color: var(--ok); }
+.fee-row a.small-icon { display: inline-grid; place-items: center; text-decoration: none; }
+.fee-total { display: flex; align-items: baseline; gap: .6rem; padding: .65rem .35rem .35rem; flex-wrap: wrap; }
+.fee-total span:first-child { flex: 1; font-weight: 600; }
+.fee-form .dialog-actions .grow { flex: 1; }
+
+/* dia anterior / próximo */
+.day-nav { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; margin-top: 1rem; }
+.day-nav-btn { display: flex; align-items: center; gap: .6rem; padding: .7rem .85rem; border-radius: var(--r-md); border: 1.5px solid var(--border); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; text-align: left; box-shadow: var(--shadow); border-left: 4px solid var(--c); }
+.day-nav-btn.next { justify-content: flex-end; text-align: right; border-left-width: 1.5px; border-right: 4px solid var(--c); }
+.day-nav-btn:hover { border-color: var(--primary); }
+.day-nav-btn.prev:hover { border-left-color: var(--c); }
+.day-nav-btn.next:hover { border-right-color: var(--c); }
+.day-nav-txt { display: flex; flex-direction: column; gap: .05rem; min-width: 0; }
+.day-nav-txt small { font-size: .72rem; color: var(--muted); }
+.day-nav-txt b { font-family: var(--font-display); font-size: 1rem; }
+.day-nav-arrow { font-size: 1.2rem; font-weight: 700; color: var(--c); }
+
+/* passeio opcional (modal do lugar) */
+.opt-tag { display: inline-block; font-size: .66rem; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; color: var(--warn); background: color-mix(in srgb, var(--sun) 20%, transparent); border-radius: 999px; padding: .08rem .45rem; vertical-align: middle; }
+.place-dlg label.pd-optional { display: flex; flex-direction: row; align-items: flex-start; gap: .6rem; padding: .6rem .75rem; border: 1.5px dashed var(--border); border-radius: var(--r-md); cursor: pointer; }
+.place-dlg label.pd-optional:has(input:checked) { border-style: solid; border-color: var(--sun); background: color-mix(in srgb, var(--sun) 10%, transparent); }
+.place-dlg label.pd-optional input { width: 18px; height: 18px; flex: none; padding: 0; margin: .15rem 0 0; accent-color: var(--warn); min-height: 0; }
+.place-dlg label.pd-optional span { display: flex; flex-direction: column; gap: .15rem; font-weight: 400; color: var(--ink); }
+.place-dlg label.pd-optional small { color: var(--muted); font-size: .76rem; line-height: 1.35; }
+
+/* ---------- v28: translados (barco e valor por trecho) ---------- */
+.leg-cost { font: 700 .72rem/1 var(--font-body); padding: .28rem .5rem; border-radius: 999px; cursor: pointer; border: 1.5px dashed var(--border); background: transparent; color: var(--muted); white-space: nowrap; }
+.leg-cost:hover { border-color: var(--primary); color: var(--primary); }
+.leg-cost.on { border-style: solid; border-color: transparent; background: color-mix(in srgb, var(--sun) 22%, transparent); color: var(--warn); }
+.leg-boat::before { border-left-style: dashed; border-left-color: #1e88e5; }

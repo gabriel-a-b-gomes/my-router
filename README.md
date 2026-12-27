@@ -421,3 +421,18 @@ supabase.sql          tabela do banco
 - Os pacotes continuam valendo: copiar um pacote leva as opções junto. Use pacotes para trocar tudo de uma vez (voos + hotéis + carro) e as opções para comparar hotéis de um período.
 - Dados: `stay.alts = [{id, name, price, url, address, lat, lng, checkinTime, checkoutTime, note}]`.
 
+## Atrações opcionais e taxas
+
+- **Passeio opcional**: no modal do passeio, marque **Opcional** ("talvez eu faça"). Ele continua no roteiro e no mapa, com a etiqueta "opcional" e o preço como "+R$ x", mas o custo fica fora do previsto e aparece à parte como **+ R$ x** no Resumo (total previsto, linha de passeios e aba Passeios).
+- **Taxas** (Planejar → Reservas): taxa ambiental, de preservação, de turismo ou entrada de parque, com valor fixo ou por pessoa, data, site para pagar e observação. Marque **paga** com um toque. Elas valem para a viagem toda (qualquer pacote) e entram no Resumo, na linha "Taxas ambientais e de preservação", que mostra quanto falta pagar.
+- **Dia anterior / próximo dia**: botões no fim da página de cada dia (Roteiro e Hoje).
+- Trocar de aba ou de página sempre volta ao topo.
+- Dados: passeio `optional: true`; `t.fees = [{id, name, kind, amount, perPerson, date, paid, url, note}]`.
+
+## Translados entre passeios
+
+- No seletor "como chegar" de cada trecho do dia há a opção **⛵ Barco** (também nas atrações de um passeio). Barco não tem rota de rua: o mapa desenha uma linha azul direta sobre a água e o tempo é estimado por uma velocidade média de 25 km/h, com 15% de desvio na distância. Aparece a camada "Barco" no mapa quando há algum trecho de barco.
+- Cada trecho tem o botão **＋ R$** para colocar o valor fixo do translado (barco, táxi, van…), por pessoa ou total, com observação. O valor fica fora do custo dos passeios: entra no dia e no Resumo, na linha **"⛴️ Translados entre passeios"**.
+- Nos gastos há a categoria **Translado**, para comparar o gasto real com o previsto.
+- Dados: lugar `arriveBy: 'boat'`, `arrivePrice`, `arrivePP`, `arriveNote`; outros pontos (hotel, retirada…) em `trip.legCost["data:dono"] = {price, pp, note}`.
+

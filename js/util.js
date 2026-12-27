@@ -129,6 +129,20 @@ export function attractionTotals(p) {
   const sum = (l) => l.reduce((acc, a) => acc + num(a.price), 0);
   return { count: list.length, fav: fav.length, done: fav.filter((a) => a.done).length, favPP: sum(fav), allPP: sum(list) };
 }
+// Passeio opcional (p.optional = "talvez eu faça"): continua no roteiro e no mapa, mas o custo
+// fica fora do previsto e aparece à parte, como "+ R$ x".
+export const optionalCost = (trip, p) => (p?.optional && p.category !== 'comida' ? placeCost(trip, p) : 0);
+
+// ---------- taxas (ambiental, preservação, turismo…) ----------
+// t.fees = [{id, name, kind, amount, perPerson, date, paid, url, note}]
+export const FEE_KINDS = {
+  ambiental: ['🌿', 'Taxa ambiental'],
+  preservacao: ['🏝️', 'Taxa de preservação'],
+  turismo: ['🧳', 'Taxa de turismo'],
+  entrada: ['🎫', 'Entrada de parque/área'],
+  outra: ['📄', 'Outra taxa'],
+};
+export const feeTotal = (trip, f) => num(f.amount) * (f.perPerson ? Math.max(1, num(trip.travelers)) : 1);
 
 // Passeio desativado (p.disabled) fica guardado, mas sai do roteiro, das rotas, dos custos e do mapa.
 export const dayPlaces = (trip, i) => act(trip.places).filter((p) => p.day === i && !isOption(p) && !p.disabled).sort((a, b) => a.order - b.order);
@@ -188,7 +202,11 @@ export const LEG_CATS = {
   drive: { icon: '🚗', label: 'Carro', group: 'car', profile: 'driving-car' },
   foot: { icon: '🚶', label: 'A pé', group: 'foot', profile: 'foot-walking' },
   bike: { icon: '🚲', label: 'Bicicleta', group: 'foot', profile: 'cycling-regular' },
+  // barco/lancha/balsa: sem rota de rua; linha direta sobre a água e tempo pela velocidade média
+  boat: { icon: '⛵', label: 'Barco', group: 'boat', profile: null },
 };
+export const BOAT_KMH = 25;      // velocidade média de lancha/barco de passeio
+export const BOAT_DETOUR = 1.15; // a rota na água raramente é reta
 const MODE_CAT = { 'foot-walking': 'foot', 'cycling-regular': 'bike', 'driving-car': 'drive' };
 
 // Retirada logo após o desembarque / devolução seguida do embarque.
@@ -366,7 +384,7 @@ export function dayKm(st) {
 
 // Quilometragem da viagem por categoria (km). Voos entram pela distância entre os aeroportos.
 export function kmSummary(trip) {
-  const byCat = { air: 0, rental: 0, transfer: 0, drive: 0, foot: 0, bike: 0 };
+  const byCat = { air: 0, rental: 0, transfer: 0, drive: 0, foot: 0, bike: 0, boat: 0 };
   let flightsMissing = 0;
   for (const f of act(trip.flights)) {
     const k = flightKm(f);
@@ -376,7 +394,7 @@ export function kmSummary(trip) {
   tripDays(trip).forEach((_, i) => {
     for (const [k, v] of Object.entries(dayKm(trip.dayStats?.[i]))) byCat[k] = (byCat[k] || 0) + v;
   });
-  const ground = byCat.rental + byCat.transfer + byCat.drive + byCat.foot + byCat.bike;
+  const ground = byCat.rental + byCat.transfer + byCat.drive + byCat.foot + byCat.bike + byCat.boat;
   return { byCat, air: byCat.air, ground, total: byCat.air + ground, flightsMissing };
 }
 
@@ -400,8 +418,39 @@ export const EXP_CATS = {
   farmacia: ['💊', 'Farmácia'],
   compras: ['🛍️', 'Compras'],
   presentes: ['🎁', 'Presentes'],
+  translado: ['⛴️', 'Translado'],
   outros: ['⭐', 'Outros'],
 };
+
+// ---------- valor fixo de um trecho ("como chegar"): barco, táxi, van… ----------
+// Lugar: p.arrivePrice / p.arrivePP / p.arriveNote. Outros pontos (hotel, retirada…): trip.legCost["data:dono"] = {price, pp, note}.
+export function legCostOf(trip, date, owner) {
+  const p = (trip.places || []).find((x) => x.id === owner);
+  const raw = p ? { price: p.arrivePrice, pp: p.arrivePP, note: p.arriveNote } : trip.legCost?.[`${date}:${owner}`] || {};
+  const price = num(raw.price);
+  return { price, pp: !!raw.pp, note: raw.note || '', total: price * (raw.pp ? Math.max(1, num(trip.travelers)) : 1) };
+}
+export function setLegCost(trip, date, owner, v) {
+  const p = (trip.places || []).find((x) => x.id === owner);
+  const price = Math.round(num(v?.price) * 100) / 100;
+  if (p) {
+    if (price) { p.arrivePrice = price; if (v.pp) p.arrivePP = true; else delete p.arrivePP; if (v.note) p.arriveNote = v.note; else delete p.arriveNote; }
+    else { delete p.arrivePrice; delete p.arrivePP; delete p.arriveNote; }
+    return;
+  }
+  trip.legCost ||= {};
+  const key = `${date}:${owner}`;
+  if (price) trip.legCost[key] = { price, ...(v.pp ? { pp: true } : {}), ...(v.note ? { note: v.note } : {}) };
+  else delete trip.legCost[key];
+}
+/** Translados com valor fixo de um dia (lugares do dia + outros pontos daquela data). */
+export function dayLegCosts(trip, i) {
+  const date = tripDays(trip)[i];
+  const n = Math.max(1, num(trip.travelers));
+  let sum = dayPlaces(trip, i).reduce((s, p) => s + num(p.arrivePrice) * (p.arrivePP ? n : 1), 0);
+  for (const [k, v] of Object.entries(trip.legCost || {})) if (k.startsWith(`${date}:`)) sum += num(v.price) * (v.pp ? n : 1);
+  return sum;
+}
 
 // Forma de pagamento de um gasto (opcional)
 export const PAY_METHODS = {
@@ -445,13 +494,15 @@ export function plannedDay(trip, i) {
   // restaurantes do dia que não são almoço/jantar (ex.: um lanche à tarde)
   const otherFood = ps.filter((p) => p.category === 'comida' && !p.meal).reduce((s, p) => s + placeCost(trip, p), 0);
   const food = num(trip.dailyFood) + mealsTotal + otherFood;
-  const tours = ps.filter((p) => p.category !== 'comida').reduce((s, p) => s + placeCost(trip, p), 0);
+  const tours = ps.filter((p) => p.category !== 'comida' && !p.optional).reduce((s, p) => s + placeCost(trip, p), 0);
+  const optional = ps.filter((p) => p.category !== 'comida' && p.optional).reduce((s, p) => s + placeCost(trip, p), 0);
   const transport = car ? 0 : num(trip.dailyTransport);
   const st = trip.dayStats?.[i];
   const kmDriven = car ? dayKm(st).rental || 0 : 0;
   const fuel = car && num(car.kml) > 0 ? (kmDriven / num(car.kml)) * num(car.fuelPrice) : 0;
   const parking = car ? num(car.parkingPerDay) : 0;
-  return { date, car, food, meals, mealsTotal, tours, transport, fuel, parking, kmDriven, total: food + tours + transport + fuel + parking };
+  const legs = dayLegCosts(trip, i);
+  return { date, car, food, meals, mealsTotal, tours, optional, transport, legs, fuel, parking, kmDriven, total: food + tours + transport + legs + fuel + parking };
 }
 
 export const spentOn = (trip, date) => (trip.expenses || []).filter((e) => e.date === date);
@@ -488,6 +539,10 @@ export function tripSummary(trip) {
   const stays = act(trip.stays).reduce((s, x) => s + num(x.price), 0);
   const staysList = act(trip.stays);
   const transfers = staysList.reduce((s, x) => s + transferCostOf(staysList, x), 0);
+  const fees = (trip.fees || []).reduce((s, f) => s + feeTotal(trip, f), 0);
+  const feesPaid = (trip.fees || []).filter((f) => f.paid).reduce((s, f) => s + feeTotal(trip, f), 0);
+  // passeios opcionais do roteiro: fora do previsto, mostrados como "+"
+  const optional = days.reduce((s, d) => s + d.optional, 0);
 
   // [chave, rótulo, previsto, gasto, grupo]
   const rows = [
@@ -495,12 +550,14 @@ export function tripSummary(trip) {
     ['hospedagem', '🏨 Hospedagem', stays, stays, 'reservas'],
     ['transfer', '🚐 Transfers', transfers, transfers, 'reservas'],
     ['carro', '🚗 Aluguel do carro', rental, rental, 'reservas'],
+    ['taxas', '🌿 Taxas ambientais e de preservação', fees, feesPaid, 'reservas'],
     ['combustivel', '⛽ Combustível', fuel, spentCat('combustivel'), 'carro'],
     ['pedagio', '🅿️ Pedágio e estacionamento', sumDays('parking') + tolls, spentCat('pedagio'), 'carro'],
     ['excedente', '📏 Km acima da franquia', excess, 0, 'carro'],
     ['comida', '🍽️ Comida', sumDays('food'), spentCat('comida'), 'dia'],
     ['passeios', '🎟️ Passeios, ingressos e day use', sumDays('tours'), spentCat('passeios', 'passeio_fotos', 'dayuse'), 'dia'],
     ['transporte', '🚇 Transporte local', sumDays('transport'), spentCat('transporte'), 'dia'],
+    ['translados', '⛴️ Translados entre passeios', sumDays('legs'), spentCat('translado'), 'dia'],
     ['fotos', '📸 Fotos', 0, spentCat('fotos'), 'dia'],
     ['farmacia', '💊 Farmácia', 0, spentCat('farmacia'), 'dia'],
     ['compras', '🛍️ Compras', num(trip.shoppingBudget), spentCat('compras'), 'dia'],
@@ -511,7 +568,7 @@ export function tripSummary(trip) {
   const planned = rows.reduce((s, r) => s + r[2], 0);
   const spent = rows.reduce((s, r) => s + r[3], 0);
   const kmCar = kms.reduce((s, k) => s + k.total, 0);
-  return { rows, planned, spent, days, km: kmSummary(trip), kmCar, kms, prepaid: flights + stays + transfers + rental };
+  return { rows, planned, spent, days, km: kmSummary(trip), kmCar, kms, prepaid: flights + stays + transfers + rental + feesPaid, fees, feesPaid, optional };
 }
 
 export function newTrip(fields) {

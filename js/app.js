@@ -2,7 +2,7 @@ import {
   uid, h, num, money, attractionTotals, km, dur, fmtDate, fmtTime, localToday, daysBetween, tripDays, carOn, modeFor,
   dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, PAY_METHODS, plannedDay, spentOn,
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
-  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, useStayOption, dayAnchors, MEALS, PRICE_TAGS, FOOD_STYLES,
+  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
   ensurePackages, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
   normText, cityOfTrip, sameCity, placeName, isMulti, tripDests, destOn, destLeaving, destTitle, destFull, destIssues, syncDests, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
@@ -358,7 +358,13 @@ function cancelPick() {
   setPicking(null);
 }
 
+// toda troca de página/aba começa no topo (atualizações vindas de outro aparelho não mexem no scroll)
 function route() {
+  routeInner();
+  const key = location.hash || '#/';
+  if (key !== ui.lastRouteKey) { ui.lastRouteKey = key; scrollTopAll(); }
+}
+function routeInner() {
   if (app.dataset.view === 'login' && !getPassword()) return;
   if (/^#\/comparar/.test(location.hash)) {
     ui.tripId = null;
@@ -1261,7 +1267,8 @@ function placeMeta(p) {
   return [
     `${catIcon(p.category)} ${h((CATEGORIES[p.category] || CATEGORIES.outro).split(' ')[1])}`,
     p.category !== 'comida' && num(p.duration) ? `⏱️ ${fmtDuration(p.duration)}` : '',
-    t && placeCost(t, p) ? money(placeCost(t, p), cur()) : '',
+    t && placeCost(t, p) ? `${p.optional && p.category !== 'comida' ? '+' : ''}${money(placeCost(t, p), cur())}` : '',
+    p.optional && p.category !== 'comida' ? '<span class="opt-tag">opcional</span>' : '',
     hasPos(p) ? '' : '<span class="warn">sem posição no mapa</span>',
   ].filter(Boolean).join(' · ');
 }
@@ -1287,10 +1294,10 @@ function legInto(rf, owner) {
   return k > 0 ? rf.route.legs[k - 1] : null;
 }
 // Seletor "como chegar" do trecho: Automático / A pé / Bike / Carro / Táxi
-const LEG_LABEL_SHORT = { rental: 'Carro alugado', drive: 'Carro/app', transfer: 'Táxi/traslado', foot: 'A pé', bike: 'Bike' };
+const LEG_LABEL_SHORT = { rental: 'Carro alugado', drive: 'Carro/app', transfer: 'Táxi/traslado', foot: 'A pé', bike: 'Bike', boat: 'Barco' };
 function legSelect(rf, owner, k) {
   const plan = rf.legs[k - 1];
-  const choices = plan.carLeg ? ['rental', 'foot', 'bike', 'transfer'] : ['foot', 'bike', 'drive', 'transfer'];
+  const choices = plan.carLeg ? ['rental', 'foot', 'bike', 'transfer', 'boat'] : ['foot', 'bike', 'drive', 'transfer', 'boat'];
   const a = LEG_CATS[plan.auto];
   return `<select class="leg-mode ${plan.manual ? 'manual' : ''}" data-leg-owner="${h(owner)}" data-leg-date="${rf.date}" aria-label="Como chegar" title="Como chegar até aqui">
     <option value="">${a.icon} Auto</option>
@@ -1305,10 +1312,14 @@ const legRow = (rf, owner) => {
   const leg = rf.route?.legs[k - 1];
   const info = leg ? `${dur(leg.duration)} · ${km(leg.distance)}` : '<span class="muted">sem rota ainda</span>';
   const sel = legSelect(rf, owner, k);
+  const t = trip();
+  const lc = legCostOf(t, rf.date, owner);
+  const price = `<button class="leg-cost ${lc.total ? 'on' : ''}" data-action="leg-cost" data-owner="${h(owner)}" data-date="${rf.date}" title="${lc.total ? `Translado${lc.note ? `: ${h(lc.note)}` : ''} — editar valor` : 'Colocar o valor do translado (barco, táxi, van…)'}">${lc.total ? `💰 ${money(lc.total, t.currency)}` : '＋ R$'}</button>`;
+  const kind = plan.cat === 'transfer' ? ' <span class="muted">táxi/traslado</span>' : plan.cat === 'boat' ? ' <span class="muted">barco · tempo estimado</span>' : '';
   if (ui.kmMode && leg) {
-    return `<li class="leg leg-${c.group} leg-km" title="${h(c.label)}"><span class="km-pill">${km(leg.distance)}</span> ${c.icon} ${h(c.label)} · ${dur(leg.duration)} ${sel}</li>`;
+    return `<li class="leg leg-${c.group} leg-km" title="${h(c.label)}"><span class="km-pill">${km(leg.distance)}</span> ${c.icon} ${h(c.label)} · ${dur(leg.duration)} ${price} ${sel}</li>`;
   }
-  return `<li class="leg leg-${c.group}" title="${h(c.label)}">${c.icon} ${info}${plan.cat === 'transfer' ? ' <span class="muted">táxi/traslado</span>' : ''} ${sel}</li>`;
+  return `<li class="leg leg-${c.group}" title="${h(c.label)}">${c.icon} ${info}${kind}${lc.note && lc.total ? ` <span class="muted">· ${h(lc.note)}</span>` : ''} ${price} ${sel}</li>`;
 };
 // odômetro: km acumulados do dia até o ponto deste dono
 function odometer(rf, owner) {
@@ -1363,8 +1374,8 @@ function attractionChecklist(t, p) {
 }
 
 // Trajeto dentro do passeio: entrada do passeio → atrações localizadas (as ⭐, se houver; senão todas).
-const ATTR_MODES = ['foot', 'bike', 'drive', 'transfer'];
-const ATTR_MODE_LABEL = { foot: '🚶 A pé', bike: '🚲 Bike', drive: '🚗 Carro', transfer: '🚐 Táxi/app' };
+const ATTR_MODES = ['foot', 'bike', 'drive', 'transfer', 'boat'];
+const ATTR_MODE_LABEL = { foot: '🚶 A pé', bike: '🚲 Bike', drive: '🚗 Carro', transfer: '🚐 Táxi/app', boat: '⛵ Barco' };
 function attrTour(p, all = ui.detailAll) {
   const list = (p.attractions || []).filter((a) => hasPos(a));
   const anyFav = list.some((a) => a.interest);
@@ -1920,6 +1931,11 @@ function placeDialogBody(t, p) {
       </div>
       ${food ? foodFields(t, p) : ''}
       <label>Anotação<input class="note" placeholder="Prato, reserva, horário de funcionamento…" data-bind="place:${p.id}.note" value="${h(p.note)}"></label>
+      ${food ? '' : `
+      <label class="pd-optional">
+        <input type="checkbox" data-bind="place:${p.id}.optional" data-type="check" data-rerender ${p.optional ? 'checked' : ''}>
+        <span><b>Opcional</b><small>Talvez eu faça. Continua no roteiro, mas o custo fica fora do previsto e aparece à parte no Resumo${num(p.cost) ? `, como “+ ${money(p.cost, t.currency)}”` : ', como “+ R$”'}.</small></span>
+      </label>`}
       <div class="pd-links">
         <button type="button" class="btn small" data-action="pick" data-kind="place" data-id="${p.id}" data-prefix="" data-label="${h(p.name)}">📍 ${hasPos(p) ? 'Ajustar no mapa' : 'Marcar no mapa'}</button>
         ${hasPos(p) ? `<a class="btn small" href="https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}" target="_blank" rel="noopener">🗺️ Abrir no mapa</a>` : ''}
@@ -2063,6 +2079,7 @@ function panelRoteiro(t) {
     const breakdown = [
       pd.food ? `🍽️ ${money(pd.food, t.currency)}` : '',
       pd.tours ? `🎟️ ${money(pd.tours, t.currency)}` : '',
+      pd.legs ? `⛴️ ${money(pd.legs, t.currency)} translados` : '',
       pd.transport ? `🚇 ${money(pd.transport, t.currency)}` : '',
       pd.fuel ? `⛽ ${money(pd.fuel, t.currency)}` : '',
       pd.parking ? `🅿️ ${money(pd.parking, t.currency)}` : '',
@@ -2186,7 +2203,8 @@ function panelRoteiro(t) {
     ? `<a class="travel-hint" href="#/t/${t.id}/hoje"><span aria-hidden="true">🎒</span><span class="grow"><b>Você está viajando!</b> Abra o Modo Viajar para ver a próxima parada, a chuva e os gastos de hoje.</span><span aria-hidden="true">›</span></a>`
     : '';
   const destLine = ui.day !== 'all' && isMulti(t) ? destDayLine(t, days[ui.day]) : '';
-  return dayChips + today + toolbar + destLine + body + unplannedHtml;
+  const nav = ui.day !== 'all' ? dayNav(t, ui.day, 'day-nav') : '';
+  return dayChips + today + toolbar + destLine + body + unplannedHtml + nav;
 }
 
 // Rota de uma sequência de pontos com o modo de cada trecho (cats[k] = trecho k → k+1).
@@ -2200,15 +2218,23 @@ function chainGroups(cats) {
   });
   return groups;
 }
+// barco: sem rota de rua — linha direta sobre a água, distância com um desvio médio e tempo pela velocidade
+function boatRoute(pts) {
+  const legs = pts.slice(1).map((p, k) => {
+    const d = haversineKm({ lat: pts[k][0], lng: pts[k][1] }, { lat: p[0], lng: p[1] }) * BOAT_DETOUR * 1000;
+    return { distance: d, duration: (d / 1000 / BOAT_KMH) * 3600 };
+  });
+  return { legs, line: pts, distance: legs.reduce((a, l) => a + l.distance, 0), duration: legs.reduce((a, l) => a + l.duration, 0), source: 'boat' };
+}
 async function chainCached(points, cats) {
-  const hits = await Promise.all(chainGroups(cats).map((g) => getRoute(points.slice(g.start, g.end + 1), LEG_CATS[g.cat].profile, { cacheOnly: true })));
+  const hits = await Promise.all(chainGroups(cats).map((g) => (g.cat === 'boat' ? true : getRoute(points.slice(g.start, g.end + 1), LEG_CATS[g.cat].profile, { cacheOnly: true }))));
   return hits.every(Boolean);
 }
 async function routeChain(points, cats) {
   const out = { legs: [], lines: [], distance: 0, duration: 0, byCat: {}, source: 'route', warning: '', note: '' };
   for (const g of chainGroups(cats)) {
     const pts = points.slice(g.start, g.end + 1);
-    const r = await getRoute(pts, LEG_CATS[g.cat].profile);
+    const r = g.cat === 'boat' ? boatRoute(pts) : await getRoute(pts, LEG_CATS[g.cat].profile);
     // proteção: sem a distância de cada trecho, reparte o total pela linha reta entre as paradas
     let legs = r.legs || [];
     if (legs.length !== pts.length - 1) {
@@ -2271,6 +2297,7 @@ const EXP_PLAN_GROUPS = [
   ['food', '🍽️', 'Comida', ['comida']],
   ['tours', '🎟️', 'Passeios (com day use e passeio c/ fotos)', ['passeios', 'passeio_fotos', 'dayuse']],
   ['transport', '🚇', 'Transporte', ['transporte']],
+  ['legs', '⛴️', 'Translados', ['translado']],
   ['fuel', '⛽', 'Combustível', ['combustivel']],
   ['parking', '🅿️', 'Pedágio/Estac.', ['pedagio']],
 ];
@@ -2991,6 +3018,130 @@ function destsSummary(t) {
     </section>`;
 }
 
+// ---------------------------------------------------------------- taxas
+function feesSection(t) {
+  const fees = t.fees || [];
+  const c = t.currency;
+  const n = Math.max(1, num(t.travelers));
+  const total = fees.reduce((a, f) => a + feeTotal(t, f), 0);
+  const paid = fees.filter((f) => f.paid).reduce((a, f) => a + feeTotal(t, f), 0);
+  return `
+    <section>
+      <div class="section-head"><h2 class="section-h">Taxas</h2><button class="btn small" data-action="fee-add">＋ Taxa</button></div>
+      ${fees.length ? '' : '<p class="muted small">Taxa ambiental, de preservação, de turismo ou entrada de parque (ex.: TPA de Jericoacoara, taxa dos Lençóis, Fernando de Noronha). Valem para a viagem toda, em qualquer pacote.</p>'}
+      ${fees.length ? `
+      <div class="card fee-card">
+        <ul class="fee-list">
+          ${fees.map((f) => { const [icon, kind] = FEE_KINDS[f.kind] || FEE_KINDS.outra; return `
+          <li class="fee-row ${f.paid ? 'paid' : ''}">
+            <span class="fee-icon" aria-hidden="true">${icon}</span>
+            <button class="fee-main" data-action="fee-edit" data-id="${f.id}" aria-label="Editar ${h(f.name || kind)}">
+              <b>${h(f.name || kind)}</b>
+              <small class="muted">${[kind, f.perPerson ? `${money(f.amount, c)} × ${n} pessoa${n > 1 ? 's' : ''}` : '', f.date ? fmtDate(f.date) : '', f.note ? h(f.note) : ''].filter(Boolean).join(' · ')}</small>
+            </button>
+            <span class="fee-value"><b>${money(feeTotal(t, f), c)}</b>
+              <button class="fee-paid ${f.paid ? 'on' : ''}" data-action="fee-paid" data-id="${f.id}" aria-pressed="${!!f.paid}" title="${f.paid ? 'Marcar como não paga' : 'Marcar como paga'}">${f.paid ? '✓ paga' : 'a pagar'}</button>
+            </span>
+            ${safeUrl(f.url) ? `<a class="icon small-icon" href="${h(safeUrl(f.url))}" target="_blank" rel="noopener" aria-label="Abrir site de pagamento" title="Abrir site">↗</a>` : ''}
+          </li>`; }).join('')}
+        </ul>
+        <div class="fee-total"><span>Total em taxas</span><b>${money(total, c)}</b>${paid && paid < total ? `<span class="muted small">falta pagar ${money(total - paid, c)}</span>` : paid >= total ? '<span class="ok small">tudo pago</span>' : ''}</div>
+      </div>` : ''}
+    </section>`;
+}
+function feeDialog(t, fee) {
+  return new Promise((resolve) => {
+    const f = fee || { kind: 'ambiental', perPerson: true };
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog';
+    dlg.innerHTML = `
+      <form method="dialog" class="dialog-body fee-form">
+        <h2>${fee ? 'Editar taxa' : 'Nova taxa'}</h2>
+        <div class="form-grid">
+          <label class="span2">Tipo<select name="kind">${Object.entries(FEE_KINDS).map(([k, [icon, label]]) => `<option value="${k}" ${k === f.kind ? 'selected' : ''}>${icon} ${label}</option>`).join('')}</select></label>
+          <label class="span2">Nome<input name="name" value="${h(f.name || '')}" placeholder="Ex.: TPA Jericoacoara" autocomplete="off"></label>
+          <label>Valor (${t.currency})<input name="amount" inputmode="decimal" value="${num(f.amount) ? dec(f.amount) : ''}" placeholder="0,00"></label>
+          <label>Data<input name="date" type="date" value="${h(f.date || '')}" min="${t.startDate || ''}" max="${t.endDate || ''}"></label>
+          <label class="check span2"><input type="checkbox" name="perPerson" ${f.perPerson ? 'checked' : ''}> Valor por pessoa (× ${Math.max(1, num(t.travelers))})</label>
+          <label class="check span2"><input type="checkbox" name="paid" ${f.paid ? 'checked' : ''}> Já paguei</label>
+          <label class="span2">Site para pagar<input name="url" type="url" value="${h(f.url || '')}" placeholder="https://…"></label>
+          <label class="span2">Observação<input name="note" value="${h(f.note || '')}" placeholder="Ex.: pagar até 48 h antes, por dia de estadia" autocomplete="off"></label>
+        </div>
+        <div class="dialog-actions">
+          ${fee ? '<button class="link danger" value="del" formnovalidate>Excluir</button><span class="grow"></span>' : ''}
+          <button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">${fee ? 'Salvar' : 'Adicionar'}</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); });
+    dlg.addEventListener('close', () => {
+      setTimeout(() => dlg.remove(), 200);
+      if (dlg.returnValue === 'del') return resolve('del');
+      if (dlg.returnValue !== 'ok') return resolve(null);
+      const fd = new FormData(dlg.querySelector('form'));
+      const out = { id: f.id || uid(), kind: fd.get('kind'), amount: Math.round(num(fd.get('amount')) * 100) / 100 };
+      for (const k of ['name', 'date', 'url', 'note']) { const v = String(fd.get(k) || '').trim(); if (v) out[k] = v; }
+      if (fd.get('perPerson')) out.perPerson = true;
+      if (fd.get('paid')) out.paid = true;
+      resolve(out);
+    });
+    dlg.showModal();
+    dlg.querySelector('[name=name]').focus();
+  });
+}
+
+// valor fixo de um trecho (barco, táxi, van…). Resolve com {price, pp, note} ou null (cancelou)
+function legCostDialog(t, cur) {
+  return new Promise((resolve) => {
+    const n = Math.max(1, num(t.travelers));
+    const dlg = document.createElement('dialog');
+    dlg.className = 'dialog';
+    dlg.innerHTML = `
+      <form method="dialog" class="dialog-body">
+        <h2>💰 Valor do translado</h2>
+        <p class="muted small">Barco, táxi, van, ônibus… O valor entra no Resumo em <b>Translados entre passeios</b>, separado do custo dos passeios.</p>
+        <div class="form-grid">
+          <label>Valor (${t.currency})<input name="price" inputmode="decimal" value="${cur.price ? dec(cur.price) : ''}" placeholder="0,00"></label>
+          <label class="check"><input type="checkbox" name="pp" ${cur.pp || !cur.price ? 'checked' : ''}> Por pessoa (× ${n})</label>
+          <label class="span2">Observação<input name="note" value="${h(cur.note)}" placeholder="Ex.: lancha Atins → Caburé" autocomplete="off"></label>
+        </div>
+        <div class="dialog-actions">
+          ${cur.price ? '<button class="link danger" value="clear" formnovalidate>Remover valor</button><span class="grow"></span>' : ''}
+          <button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">Salvar</button>
+        </div>
+      </form>`;
+    document.body.appendChild(dlg);
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close('cancel'); });
+    dlg.addEventListener('close', () => {
+      setTimeout(() => dlg.remove(), 200);
+      if (dlg.returnValue === 'clear') return resolve({ price: 0 });
+      if (dlg.returnValue !== 'ok') return resolve(null);
+      const fd = new FormData(dlg.querySelector('form'));
+      resolve({ price: num(fd.get('price')), pp: !!fd.get('pp'), note: String(fd.get('note') || '').trim() });
+    });
+    dlg.showModal();
+    dlg.querySelector('[name=price]').focus();
+  });
+}
+
+// botões "dia anterior / próximo" no fim da página de um dia
+function dayNav(t, i, action) {
+  const days = tripDays(t);
+  if (!days.length) return '';
+  const btn = (k, dir) => (k < 0 || k >= days.length
+    ? '<span></span>'
+    : `<button class="day-nav-btn ${dir}" style="--c:${dayColor(k)}" data-action="${action}" data-day="${k}" data-i="${k}">
+        ${dir === 'prev' ? '<span class="day-nav-arrow" aria-hidden="true">←</span>' : ''}
+        <span class="day-nav-txt"><small>${dir === 'prev' ? 'Dia anterior' : 'Próximo dia'}</small><b>Dia ${k + 1}</b><small class="muted">${fmtDate(days[k])}</small></span>
+        ${dir === 'next' ? '<span class="day-nav-arrow" aria-hidden="true">→</span>' : ''}
+      </button>`);
+  return `<nav class="day-nav" aria-label="Navegar entre os dias">${btn(i - 1, 'prev')}${btn(i + 1, 'next')}</nav>`;
+}
+function scrollTopAll() {
+  document.getElementById('panel')?.scrollTo?.(0, 0);
+  window.scrollTo(0, 0);
+}
+
 function panelReservas(t) {
   return `
     <section class="card">
@@ -3039,6 +3190,8 @@ function panelReservas(t) {
       ${t.cars.length ? '' : '<p class="muted small">Nenhum carro cadastrado. Nos dias com carro, as rotas são calculadas de carro e o combustível é estimado pela distância.</p>'}
       ${t.cars.map((c) => carCard(t, c)).join('')}
     </section>
+
+    ${feesSection(t)}
 
     <section class="card manage">
       <h2>Gerenciar viagem</h2>
@@ -3197,7 +3350,8 @@ function placesSummary(t, kind) {
   const list = chosenPlaces(t, kind);
   const c = t.currency, n = Math.max(1, num(t.travelers));
   const food = kind === 'restaurantes';
-  const total = list.reduce((a, x) => a + placeCost(t, x.p), 0);
+  const optTotal = food ? 0 : list.reduce((a, x) => a + optionalCost(t, x.p), 0);
+  const total = list.reduce((a, x) => a + placeCost(t, x.p), 0) - optTotal;
   const unscheduled = t.places.filter((p) => isActive(p) && !p.disabled && (p.category === 'comida') === food && !p.meal && (p.day == null || p.day >= tripDays(t).length)).length;
   if (!list.length) {
     return `<div class="empty card">${food ? 'Nenhum restaurante escolhido ainda. Escolha as opções de almoço e jantar no Roteiro (círculo ao lado da opção).' : 'Nenhum passeio no roteiro ainda. Adicione em Roteiro → "＋ Lugar".'}</div>`;
@@ -3218,7 +3372,7 @@ function placesSummary(t, kind) {
     head = `
       <div class="totals">
         <div><div class="muted small">Passeios</div><div class="big">${list.length}</div><div class="muted small">${minutes ? `⏱️ ${fmtDuration(minutes)} no total` : 'sem duração definida'}</div></div>
-        <div><div class="muted small">Previsto</div><div class="big">${money(total, c)}</div><div class="muted small">${fav ? `⭐ ${fav} atraç${fav === 1 ? 'ão' : 'ões'} marcada${fav === 1 ? '' : 's'}` : n > 1 ? `${money(total / n, c)} por pessoa` : ''}</div></div>
+        <div><div class="muted small">Previsto</div><div class="big">${money(total, c)}${optTotal ? `<span class="big-plus">+ ${money(optTotal, c)}</span>` : ''}</div><div class="muted small">${optTotal ? 'opcionais à parte · ' : ''}${fav ? `⭐ ${fav} atraç${fav === 1 ? 'ão' : 'ões'} marcada${fav === 1 ? '' : 's'}` : n > 1 ? `${money(total / n, c)} por pessoa` : ''}</div></div>
       </div>`;
   }
   let k = 0;
@@ -3235,13 +3389,13 @@ function placesSummary(t, kind) {
       <li class="sum-item ${p.done ? 'done' : ''}">
         <span class="num" style="--c:${dayColor(i)}">${num1}</span>
         <div class="grow">
-          <b>${h(p.name)}</b>${p.done ? ' <span class="ok small">✓ feito</span>' : ''}
+          <b>${h(p.name)}</b>${!food && p.optional ? ' <span class="opt-tag">opcional</span>' : ''}${p.done ? ' <span class="ok small">✓ feito</span>' : ''}
           <div class="muted small">${meta || placeMeta(p)}</div>
           ${food ? `<div class="flags">${foodTags(p)}</div>` : ''}
           ${p.note ? `<div class="small sum-note">${h(p.note)}</div>` : ''}
         </div>
         <div class="sum-side">
-          ${cost ? `<b>${money(cost, c)}</b>` : '<span class="muted small">—</span>'}
+          ${!food && p.optional ? (cost ? `<span class="opt-plus-tag" title="Passeio opcional: fora do previsto">+ ${money(cost, c)}</span>` : '<span class="muted small">—</span>') : cost ? `<b>${money(cost, c)}</b>` : '<span class="muted small">—</span>'}
           <button class="link small" data-action="go-day" data-day="${i}">Ver no dia</button>
         </div>
       </li>`;
@@ -3283,7 +3437,7 @@ function panelHoje(t) {
     showBags ? `<a class="hoje-short" href="#/t/${t.id}/malas"><span aria-hidden="true">🧳</span><span class="grow"><b>Malas</b><span class="muted small">${prog.done} de ${prog.total} itens prontos</span></span><span class="hoje-pct">${prog.total ? Math.round((prog.done / prog.total) * 100) : 0}%</span></a>` : '',
     B && B.transfers.length ? `<a class="hoje-short" href="#/t/${t.id}/gastos" data-action="exp-view" data-view="divisao"><span aria-hidden="true">👥</span><span class="grow"><b>Acerto de contas</b><span class="muted small">${B.transfers.slice(0, 2).map((x) => `${h(personName(t, x.from))} → ${h(personName(t, x.to))} ${money(x.amount, t.currency)}`).join(' · ')}</span></span><span aria-hidden="true">›</span></a>` : '',
   ].join('');
-  return chips + note + todayCard(t, i) + hourlyBlock(t, i) + (shortcuts ? `<div class="hoje-shorts">${shortcuts}</div>` : '');
+  return chips + note + todayCard(t, i) + hourlyBlock(t, i) + (shortcuts ? `<div class="hoje-shorts">${shortcuts}</div>` : '') + dayNav(t, i, 'hoje-nav');
 }
 
 // ---------------------------------------------------------------- Modo Viajar: Malas
@@ -3560,15 +3714,24 @@ function panelResumoCustos(t) {
   const pct = s.planned > 0 ? Math.min(100, (s.spent / s.planned) * 100) : 0;
   const today = localToday();
   const groups = [
-    ['reservas', 'Reservas', 'Valores das reservas, considerados já pagos.'],
+    ['reservas', 'Reservas', 'Valores das reservas, considerados já pagos (as taxas contam como pagas só quando marcadas).'],
     ['carro', 'Carro durante a viagem', act(t.cars).length ? `Combustível pelos km previstos: ${Math.round(s.kmCar)} km (rotas dos dias com carro + km fora do roteiro). Cada km entra uma vez só.` : ''],
     ['dia', 'Dia a dia', 'Previsto pelo orçamento diário e pelos custos dos lugares do roteiro.'],
   ];
-  const rowHtml = ([, label, p, g, group]) => {
-    const prepaid = group === 'reservas';
+  const rowHtml = ([key, label, p, g, group]) => {
+    const prepaid = group === 'reservas' && key !== 'taxas';
+    const plus = key === 'passeios' && s.optional ? `<div class="opt-plus-tag">+ ${money(s.optional, c)} em passeios opcionais</div>` : '';
+    if (key === 'taxas') {
+      return `
+      <tr>
+        <td>${label}</td>
+        <td>${money(p, c)}</td>
+        <td>${g >= p ? '<span class="muted small">pago</span>' : g ? `${money(g, c)}<div class="muted small">falta ${money(p - g, c)}</div>` : '<span class="muted small">a pagar</span>'}</td>
+      </tr>`;
+    }
     return `
       <tr>
-        <td>${label}${!prepaid && p > 0 ? `<div class="bar thin ${g > p ? 'over' : ''}"><div style="width:${Math.min(100, (g / p) * 100)}%"></div></div>` : ''}</td>
+        <td>${label}${plus}${!prepaid && p > 0 ? `<div class="bar thin ${g > p ? 'over' : ''}"><div style="width:${Math.min(100, (g / p) * 100)}%"></div></div>` : ''}</td>
         <td>${money(p, c)}</td>
         <td class="${!prepaid && g > p ? 'error' : ''}">${prepaid ? '<span class="muted small">pago</span>' : money(g, c)}</td>
       </tr>`;
@@ -3576,7 +3739,7 @@ function panelResumoCustos(t) {
   return `
     <section class="card total">
       <div class="totals">
-        <div><div class="muted small">Previsto</div><div class="big">${money(s.planned, c)}</div>${n > 1 ? `<div class="muted small">${money(s.planned / n, c)} por pessoa</div>` : ''}</div>
+        <div><div class="muted small">Previsto</div><div class="big">${money(s.planned, c)}${s.optional ? `<span class="big-plus">+ ${money(s.optional, c)}</span>` : ''}</div>${n > 1 || s.optional ? `<div class="muted small">${n > 1 ? `${money(s.planned / n, c)} por pessoa` : ''}${n > 1 && s.optional ? ' · ' : ''}${s.optional ? 'opcionais à parte' : ''}</div>` : ''}</div>
         <div><div class="muted small">Gasto até agora</div><div class="big">${money(s.spent, c)}</div><div class="muted small">${remaining >= 0 ? `faltam ${money(remaining, c)}` : `<span class="error">${money(-remaining, c)} acima</span>`}</div></div>
       </div>
       <div class="bar ${remaining < 0 ? 'over' : ''}"><div style="width:${pct}%"></div></div>
@@ -3592,7 +3755,7 @@ function panelResumoCustos(t) {
         <div class="km-box"><span class="km-icon" aria-hidden="true">🛣️</span><b>${kmFmt(s.km.ground)}</b><span class="muted small">por terra</span></div>
       </div>
       <div class="chips">
-        ${['rental', 'transfer', 'drive', 'foot', 'bike'].filter((c) => s.km.byCat[c] > 0.05).map((c) => `<span class="chip">${LEG_CATS[c].icon} ${LEG_CATS[c].label} ${km(s.km.byCat[c] * 1000)}</span>`).join('')}
+        ${['rental', 'transfer', 'drive', 'foot', 'bike', 'boat'].filter((c) => s.km.byCat[c] > 0.05).map((c) => `<span class="chip">${LEG_CATS[c].icon} ${LEG_CATS[c].label} ${km(s.km.byCat[c] * 1000)}</span>`).join('')}
         ${act(t.cars).reduce((a, c) => a + num(c.extraKm), 0) ? `<span class="chip">🚗 Fora do roteiro ${kmFmt(act(t.cars).reduce((a, c) => a + num(c.extraKm), 0))}</span>` : ''}
       </div>
       ${s.km.flightsMissing ? `<p class="muted small">${s.km.flightsMissing} voo(s) sem os dois aeroportos no mapa ficaram fora da conta de avião. Complete em Reservas.</p>` : ''}
@@ -3631,7 +3794,7 @@ function panelResumoCustos(t) {
               const started = d.date <= today || g > 0;
               const st = t.dayStats?.[i];
               const parts = [
-                d.food ? `🍽️ ${money(d.food, c)}` : '', d.tours ? `🎟️ ${money(d.tours, c)}` : '',
+                d.food ? `🍽️ ${money(d.food, c)}` : '', d.tours ? `🎟️ ${money(d.tours, c)}` : '', d.legs ? `⛴️ ${money(d.legs, c)}` : '',
                 d.transport ? `🚇 ${money(d.transport, c)}` : '', d.fuel ? `⛽ ${money(d.fuel, c)}` : '', d.parking ? `🅿️ ${money(d.parking, c)}` : '',
               ].filter(Boolean).join(' ');
               return `
@@ -3703,6 +3866,7 @@ function lineStyle(cat, color, estimate) {
     case 'rental': case 'drive': return { ...base, weight: 5, dash: estimate ? '10 8' : null };
     case 'transfer': return { ...base, weight: 4, dash: '10 8' };
     case 'bike': return { ...base, weight: 4, dash: '6 7' };
+    case 'boat': return { ...base, color: '#1e88e5', weight: 4, dash: '14 6 3 6', opacity: 0.95 };
     default: return { ...base, weight: 4, dash: '1 8' };
   }
 }
@@ -3714,8 +3878,10 @@ const LAYERS = [
 function renderLayerToggles() {
   const el = document.getElementById('map-layers');
   if (!el) return;
-  el.innerHTML = LAYERS.map(([k, icon, label]) => `
-    <button class="layer ${ui.layers[k] ? 'on' : ''}" data-action="layer" data-layer="${k}" aria-pressed="${!!ui.layers[k]}" title="${ui.layers[k] ? 'Ocultar' : 'Mostrar'} rotas: ${label}">
+  const t = trip();
+  const hasBoat = t && (t.places.some((p) => p.arriveBy === 'boat' || p.attractions?.some((a) => a.by === 'boat')) || Object.values(t.legBy || {}).includes('boat'));
+  el.innerHTML = [...LAYERS, ...(hasBoat ? [['boat', '⛵', 'Barco']] : [])].map(([k, icon, label]) => `
+    <button class="layer ${ui.layers[k] !== false ? 'on' : ''}" data-action="layer" data-layer="${k}" aria-pressed="${ui.layers[k] !== false}" title="${ui.layers[k] !== false ? 'Ocultar' : 'Mostrar'} rotas: ${label}">
       <span aria-hidden="true">${icon}</span>${label}</button>`).join('');
 }
 
@@ -4152,7 +4318,7 @@ document.addEventListener('click', async (e) => {
       setPassword('');
       return renderLogin();
     case 'layer':
-      ui.layers[el.dataset.layer] = !ui.layers[el.dataset.layer];
+      ui.layers[el.dataset.layer] = ui.layers[el.dataset.layer] === false; // sem valor = ligado
       saveLayers();
       return updateMap();
     case 'export':
@@ -4284,7 +4450,8 @@ document.addEventListener('click', async (e) => {
       savePref('roteiro:expView', ui.expView);
       purgeEmptyRows(t, 'gastos');
       if (ui.tab !== 'gastos') return; // link do Hoje: segue para Gastos
-      return renderPanel();
+      renderPanel();
+      return scrollTopAll();
     case 'exp-payer':
       ui.expPayer = ui.expPayer === el.dataset.id ? '' : el.dataset.id;
       savePref('roteiro:expPayer', ui.expPayer);
@@ -4503,7 +4670,8 @@ document.addEventListener('click', async (e) => {
     case 'res-tab':
       ui.resTab = el.dataset.tab;
       savePref('roteiro:resTab', ui.resTab);
-      return renderPanel();
+      renderPanel();
+      return scrollTopAll();
     case 'go-day':
       ui.day = Number(el.dataset.day);
       location.hash = `#/t/${t.id}/roteiro`;
@@ -4674,7 +4842,8 @@ document.addEventListener('click', async (e) => {
     }
     case 'home-tab':
       ui.homeTab = el.dataset.tab;
-      return renderHome();
+      renderHome();
+      return scrollTopAll();
     case 'trip-menu': {
       const tr = getTrip(el.dataset.id);
       if (!tr) return;
@@ -4964,6 +5133,47 @@ document.addEventListener('click', async (e) => {
         fn: () => { useStayOption(s, back); save(); renderPanel(); updateMap(); scheduleRoutes(t, tripDays(t).map((_, i) => i)); },
       });
     }
+    case 'fee-add':
+    case 'fee-edit': {
+      const old = action === 'fee-edit' ? (t.fees || []).find((f) => f.id === el.dataset.id) : null;
+      const r = await feeDialog(t, old);
+      if (!r) return;
+      t.fees ||= [];
+      if (r === 'del') {
+        const before = [...t.fees];
+        t.fees = t.fees.filter((f) => f !== old);
+        save(); renderPanel();
+        return toast(`Taxa "${old.name || 'sem nome'}" excluída.`, 'info', { label: 'Desfazer', fn: () => { t.fees = before; save(); renderPanel(); } });
+      }
+      if (old) t.fees = t.fees.map((f) => (f === old ? r : f)); else t.fees.push(r);
+      save();
+      return renderPanel();
+    }
+    case 'fee-paid': {
+      const f = (t.fees || []).find((x) => x.id === el.dataset.id);
+      if (!f) return;
+      if (f.paid) delete f.paid; else f.paid = true;
+      save();
+      return renderPanel();
+    }
+    case 'leg-cost': {
+      const owner = el.dataset.owner, date = el.dataset.date;
+      const cur = legCostOf(t, date, owner);
+      const r = await legCostDialog(t, cur);
+      if (r === null) return;
+      setLegCost(t, date, owner, r);
+      save();
+      renderPanel();
+      return toast(num(r.price) ? `Translado: ${money(legCostOf(t, date, owner).total, t.currency)} (entra em "Translados", separado dos passeios).` : 'Valor do translado removido.', 'ok');
+    }
+    case 'day-nav':
+      ui.day = Number(el.dataset.day);
+      renderPanel();
+      return scrollTopAll();
+    case 'hoje-nav':
+      ui.hojeDay = Number(el.dataset.i);
+      renderPanel();
+      return scrollTopAll();
     case 'add-stay': {
       const s = { id: uid(), name: '', address: '', checkin: t.startDate || '', checkout: t.endDate || '', price: 0, code: '', lat: null, lng: null };
       t.stays.push(s);
