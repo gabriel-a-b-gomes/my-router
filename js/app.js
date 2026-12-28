@@ -2,13 +2,14 @@ import {
   uid, h, num, money, attractionTotals, km, dur, fmtDate, fmtTime, localToday, daysBetween, tripDays, carOn, modeFor,
   dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, PAY_METHODS, plannedDay, spentOn,
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
-  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, PRICE_TAGS, FOOD_STYLES,
+  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, dayMeals, breakfastStay, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
   ensurePackages, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
   normText, cityOfTrip, sameCity, placeName, isMulti, tripDests, destOn, destLeaving, destTitle, destFull, destIssues, syncDests, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
 } from './util.js';
 import { PACK_CATS, TRIP_TYPES, ensurePacking } from './packing.js';
 import { tripReport, reportHtml } from './report.js';
+import { fetchTides, tidesAt, tideInRange, noTideData, minTxt, TIDE_RANGE_DAYS } from './tides.js';
 import {
   BAG_TYPES, ensurePeople, personName, addPerson, removePerson, ensureBags, bagsOf, bagLabel, bagIcon, addBag, removeBag,
   bagList, personProgress, moveItem, splitOf, hasPayer, balances, expensesCsv,
@@ -938,7 +939,7 @@ function renderPanel() {
   if (strip && focus) strip.scrollLeft = Math.max(0, focus.offsetLeft - strip.offsetLeft - 8);
   if (activeBind) panel.querySelector(`[data-bind="${CSS.escape(activeBind)}"]`)?.focus();
   updateMap();
-  if (ui.tab === 'roteiro' || ui.tab === 'hoje') ensureWeather(t);
+  if (ui.tab === 'roteiro' || ui.tab === 'hoje') { ensureWeather(t); ensureTides(t); }
   if (ui.tab === 'roteiro' && ui.detail) {
     const dp = t.places.find((x) => x.id === ui.detail);
     if (dp) ensureAttrRoute(t, dp);
@@ -1039,6 +1040,52 @@ function hourlyBlock(t, i) {
 
 // Busca a previsão dos locais da viagem (uma consulta por local, com cache de 3 h).
 let wxAsked = '';
+// ---------------------------------------------------------------- marés
+// Ligadas quando a viagem é de praia (tipo "Praia" na mala) ou pelo botão em Reservas.
+const tidesOn = (t) => (t.tides != null ? !!t.tides : !!t.packing?.types?.includes('praia'));
+let tideAsked = '';
+function ensureTides(t) {
+  if (!tidesOn(t)) return;
+  const today = localToday();
+  const locs = new Map();
+  tripDays(t).forEach((d, i) => { if (tideInRange(d, today)) { const pos = dayPos(t, i); if (pos) locs.set(`${pos.lat.toFixed(2)},${pos.lng.toFixed(2)}`, pos); } });
+  const sig = `${t.id}|${[...locs.keys()].join(';')}|${today}`;
+  if (!locs.size || sig === tideAsked) return;
+  tideAsked = sig;
+  Promise.all([...locs.values()].map(fetchTides)).then((news) => {
+    if (news.some(Boolean) && ui.tripId === t.id && (ui.tab === 'roteiro' || ui.tab === 'hoje') && !document.activeElement?.matches?.('input, textarea')) renderPanel();
+  });
+}
+function tideBlock(t, i) {
+  if (!tidesOn(t)) return '';
+  const date = tripDays(t)[i];
+  const pos = dayPos(t, i);
+  if (!pos) return '<div class="tide-line muted small">🌊 Marés: localize a hospedagem ou o destino no mapa para ver a tábua do dia.</div>';
+  const td = tidesAt(pos, date);
+  if (!td) {
+    if (noTideData(pos)) return '<div class="tide-line muted small">🌊 Sem dados de maré para este local (longe do mar?).</div>';
+    if (!tideInRange(date, localToday())) return `<div class="tide-line muted small">🌊 A tábua de marés aparece até ${TIDE_RANGE_DAYS} dias antes do dia.</div>`;
+    return '';
+  }
+  // curva do dia (SVG) com os horários dos passeios em destaque
+  const W = 240, H = 44, vals = td.hours.filter(Number.isFinite);
+  const lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const x = (hr) => (hr / 23) * W, y = (v) => H - 4 - ((v - lo) / span) * (H - 8);
+  const path = td.hours.map((v, hr) => (Number.isFinite(v) ? `${hr === 0 ? 'M' : 'L'}${x(hr).toFixed(1)},${y(v).toFixed(1)}` : '')).join(' ');
+  const busy = dayPlaces(t, i).map(busySpan).filter(Boolean).map((sp) => `<rect x="${x(sp.start).toFixed(1)}" y="0" width="${Math.max(2, x(sp.end) - x(sp.start)).toFixed(1)}" height="${H}" class="tide-busy"/>`).join('');
+  const isToday = date === localToday();
+  const now = isToday ? new Date().getHours() + new Date().getMinutes() / 60 : null;
+  const marks = td.extremes.map((e) => `<circle cx="${x(e.min / 60).toFixed(1)}" cy="${y(e.h).toFixed(1)}" r="3" class="tide-${e.type}"/>`).join('');
+  const chips = td.extremes.map((e) => `<span class="tide-chip tide-${e.type}${isToday && e.min / 60 < now ? ' past' : ''}">${e.type === 'alta' ? '⬆︎' : '⬇︎'} ${e.type === 'alta' ? 'Alta' : 'Baixa'} <b>${minTxt(e.min)}</b> <small>${String(e.h.toFixed(1)).replace('.', ',')} m</small></span>`).join('');
+  return `
+    <section class="tides" aria-label="Tábua de marés">
+      <div class="tides-head"><b>🌊 Marés</b><span class="muted small">variação de ${String(td.range.toFixed(1)).replace('.', ',')} m</span></div>
+      <div class="tide-chips">${chips || '<span class="muted small">sem pico de maré no dia</span>'}</div>
+      <svg class="tide-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">${busy}<path d="${path}" class="tide-path"/>${marks}${now != null ? `<line x1="${x(now).toFixed(1)}" x2="${x(now).toFixed(1)}" y1="0" y2="${H}" class="tide-now"/>` : ''}</svg>
+      <div class="tide-axis muted"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>
+      <p class="muted tide-note">Previsão de modelo (Open-Meteo), boa para planejar passeios na maré baixa; não serve para navegação. Faixas claras = seus passeios.</p>
+    </section>`;
+}
 function ensureWeather(t) {
   const today = localToday();
   const days = tripDays(t);
@@ -1850,7 +1897,7 @@ function newPlaceForm(t) {
         <label>Tipo<select data-np="category">${opts(CATEGORIES, np.category)}</select></label>
         <label>Dia${daySelect(t, np.day, 'data-np="day"')}</label>
         ${isFood ? `
-          <label>Refeição<select data-np="meal">${opts(MEAL_LABELS, np.meal, 'Outra (lanche, café…)')}</select></label>
+          <label>Refeição<select data-np="meal">${opts(MEAL_LABELS, np.meal, 'Outra (lanche…)')}</select></label>
           <label>Custo por pessoa (${h(t.currency)})<input inputmode="decimal" data-np="costPP" value="${h(np.costPP)}" placeholder="0"></label>
           <label>Faixa de preço<select data-np="price">${opts(PRICE_TAGS, np.price, '—')}</select></label>
           <label>Estilo<select data-np="style">${opts(FOOD_STYLES, np.style, '—')}</select></label>
@@ -1867,20 +1914,20 @@ function newPlaceForm(t) {
 
 // Bloco "Refeições" do dia: café no hotel, opções de almoço e jantar.
 function mealsBlock(t, i, rf) {
-  const date = tripDays(t)[i];
-  const hotel = rf.start?.icon === '🏨' ? rf.start : null;
   const n = Math.max(1, num(t.travelers));
+  const bs = breakfastStay(t, i);
   return `
     <section class="meals">
       <h3 class="section-h">Refeições</h3>
-      <div class="meal meal-cafe"><span class="meal-icon" aria-hidden="true">☕</span><div class="grow"><b>Café da manhã</b><div class="muted small">${hotel ? `No hotel · ${h(hotel.name)}` : 'No hotel'}</div></div></div>
-      ${Object.entries(MEALS).map(([m, info]) => {
+      ${bs?.breakfast ? `<div class="meal meal-cafe"><span class="meal-icon" aria-hidden="true">☕</span><div class="grow"><b>Café da manhã</b><div class="muted small">Incluso no hotel · ${h(bs.name || 'hospedagem')}</div></div></div>` : ''}
+      ${dayMeals(t, i).map((m) => [m, MEALS[m]]).map(([m, info]) => {
         const plan = mealPlan(t, i, m);
         return `
         <div class="meal">
           <div class="meal-head">
             <span class="meal-icon" aria-hidden="true">${info.icon}</span>
             <div class="grow"><b>${info.label}</b>
+              ${m === 'cafe' ? `<div class="muted small">${h(bs?.name || 'A hospedagem')} não tem café incluso</div>` : ''}
               <div class="muted small">${plan.chosen ? `Escolhido: ${h(plan.chosen.name)}` : plan.opts.length ? `${plan.opts.length} opç${plan.opts.length === 1 ? 'ão' : 'ões'} · escolha uma` : 'Nenhuma opção ainda'}${plan.value ? ` · ${money(plan.value, t.currency)}${plan.basis === 'escolhido' ? '' : ` <span class="muted">(${plan.basis})</span>`}` : ''}</div>
             </div>
             <div class="meal-btns">
@@ -2063,7 +2110,7 @@ function panelRoteiro(t) {
             ${car?.pickupAt?.startsWith(d) ? `<span class="small">🔑 Retirada do carro ${fmtTime(car.pickupAt)}</span>` : ''}
             ${car?.returnAt?.startsWith(d) ? `<span class="small">🔑 Devolução do carro ${fmtTime(car.returnAt)}</span>` : ''}
             ${ui.kmMode ? kmStages(t, i) : `<span class="muted small ellipsis">${ps.map((p) => h(p.name)).join(' → ') || 'Dia livre'}</span>`}
-            <span class="small meals-line">${Object.entries(MEALS).map(([m, info]) => {
+            <span class="small meals-line">${dayMeals(t, i).map((m) => [m, MEALS[m]]).map(([m, info]) => {
               const plan = mealPlan(t, i, m);
               return `${info.icon} ${plan.chosen ? h(plan.chosen.name) : plan.opts.length ? `<span class="muted">${plan.opts.length} opç${plan.opts.length === 1 ? 'ão' : 'ões'}</span>` : '<span class="muted">—</span>'}`;
             }).join(' · ')}</span>
@@ -2120,8 +2167,14 @@ function panelRoteiro(t) {
         const atStart = rf.owners.some((o) => o.includes('start') && o.includes('transferOut')); // o check-out já aparece no início do dia
         return ` <span class="muted">· ${rf.hop && st.checkoutTime && !atStart ? `check-out até ${h(st.checkoutTime)} · ` : ''}pegar as malas · 🚐 transfer${time ? ` ${h(time)}` : ''}${dest}</span>`;
       }
+      // chegada ao hotel no meio do dia (horário da chegada prevista / check-in)
+      if (owner === 'checkin' && rf.checkin) {
+        const st = rf.checkin;
+        const early = st.arrivalTime && st.checkinTime && st.arrivalTime < st.checkinTime; // "HH:MM" compara como texto
+        return ` <span class="muted">· ${[...checkinBits(st), early ? 'deixar as malas' : 'check-in'].join(' · ')}</span>`;
+      }
       if (owner === 'end' && ns && ns.checkin === date && rf.end?.icon === '🏨') {
-        if (rf.transferIn || rf.hop) return ' <span class="muted">· volta para a hospedagem</span>';
+        if (rf.transferIn || rf.hop || rf.checkin) return ' <span class="muted">· volta para a hospedagem</span>';
         const bits = checkinBits(ns);
         return bits.length ? ` <span class="muted">· ${bits.join(' · ')}</span>` : '';
       }
@@ -2175,6 +2228,7 @@ function panelRoteiro(t) {
       </div>
       ${kmText || breakdown || timeText ? `<p class="muted small breakdown">${[kmText, timeText, breakdown].filter(Boolean).join('<br>')}</p>` : ''}
       ${hourlyBlock(t, i)}
+      ${tideBlock(t, i)}
       ${unlocated.map((f) => `<div class="hint">✈️ ${h(f.from)} → ${h(f.to)}: adicione o endereço do aeroporto em Reservas para ele entrar na rota.</div>`).join('')}
       <ol class="stops">
         ${arrivals.map((f) => flightRow(t, f, 'arrive')).join('')}
@@ -2725,7 +2779,7 @@ function stayOptions(t, s) {
   const cheapest = Math.min(...alts.map((a) => num(a.price)).filter(Boolean), Infinity);
   const save = cur && cheapest < cur ? cur - cheapest : 0;
   return `<div class="stay-opts-line"><button class="opt-chip has" data-action="stay-opts" data-stay="${s.id}" aria-haspopup="dialog">
-    <span aria-hidden="true">🏨</span> <b>${alts.length + 1} opções</b>${save ? `<span class="opt-chip-save">até ${money(save, t.currency)} a menos</span>` : ''}<span class="opt-chip-go" aria-hidden="true">›</span>
+    <span aria-hidden="true">🏨</span> <b>${alts.length + 1} opções</b>${save ? `<span class="opt-chip-save" title="A opção mais barata sai ${money(save, t.currency)} a menos">−${money(save, t.currency)}</span>` : ''}<span class="opt-chip-go" aria-hidden="true">›</span>
   </button></div>`;
 }
 function stayOptsBody(t, s) {
@@ -2740,7 +2794,7 @@ function stayOptsBody(t, s) {
       <li class="stay-opt">
         <button class="stay-opt-main" data-action="stay-opt-use" data-stay="${s.id}" data-id="${a.id}" aria-label="Escolher ${h(a.name || 'opção')}">
           <span class="opt-radio" aria-hidden="true"></span>
-          <span class="grow"><b>${h(a.name || 'Opção sem nome')}</b><small class="muted">${[per(a.price), a.note ? h(a.note) : '', hasPos(a) ? '' : a.address ? 'localiza ao escolher' : 'sem endereço'].filter(Boolean).join(' · ')}</small></span>
+          <span class="grow"><b>${h(a.name || 'Opção sem nome')}</b><small class="muted">${[per(a.price), a.breakfast ? '☕ café incluso' : '', a.note ? h(a.note) : '', hasPos(a) ? '' : a.address ? 'localiza ao escolher' : 'sem endereço'].filter(Boolean).join(' · ')}</small></span>
           <span class="opt-price"><b>${num(a.price) ? money(a.price, c) : '—'}</b>${num(a.price) && cur ? `<small class="${diff > 0 ? 'error' : diff < 0 ? 'ok' : 'muted'}">${diff ? `${diff > 0 ? '+' : '−'}${money(Math.abs(diff), c)}` : 'mesmo valor'}</small>` : ''}</span>
         </button>
         ${safeUrl(a.url) ? `<a class="icon small-icon" href="${h(safeUrl(a.url))}" target="_blank" rel="noopener" aria-label="Abrir link de ${h(a.name || 'opção')}" title="Abrir link">↗</a>` : ''}
@@ -2753,7 +2807,7 @@ function stayOptsBody(t, s) {
       <div class="dlg-head"><div class="grow"><h2>Opções de hospedagem</h2><p class="muted small">${s.checkin ? `${fmtDate(s.checkin)} → ${fmtDate(s.checkout)}` : 'Mesmo período'}${nights ? ` · ${nights} noite${nights > 1 ? 's' : ''}` : ''} · toque numa opção para escolher</p></div>
         <button class="icon" data-close aria-label="Fechar">✕</button></div>
       <ul class="stay-opt-list">
-        <li class="stay-opt on"><span class="stay-opt-main"><span class="opt-radio" aria-hidden="true"></span><span class="grow"><b>${h(s.name || 'Hospedagem sem nome')}</b><small class="muted">${['escolhida', per(s.price)].filter(Boolean).join(' · ')}</small></span><span class="opt-price"><b>${cur ? money(cur, c) : '—'}</b></span></span></li>
+        <li class="stay-opt on"><span class="stay-opt-main"><span class="opt-radio" aria-hidden="true"></span><span class="grow"><b>${h(s.name || 'Hospedagem sem nome')}</b><small class="muted">${['escolhida', per(s.price), s.breakfast ? '☕ café incluso' : ''].filter(Boolean).join(' · ')}</small></span><span class="opt-price"><b>${cur ? money(cur, c) : '—'}</b></span></span></li>
         ${alts.map(row).join('')}
       </ul>
       <button class="opt-add-row compact" data-action="stay-opt-add" data-stay="${s.id}"><span class="opt-plus" aria-hidden="true">＋</span><b>Adicionar opção</b></button>
@@ -2799,7 +2853,8 @@ function stayOptDialog(t, s, alt) {
           <label class="span2">Endereço<input name="address" value="${h(a.address || '')}" placeholder="Rua, número, cidade (para o mapa)" autocomplete="off"></label>
           <label>Check-in<input name="checkinTime" type="time" value="${h(a.checkinTime || '')}"></label>
           <label>Check-out<input name="checkoutTime" type="time" value="${h(a.checkoutTime || '')}"></label>
-          <label class="span2">Observação<input name="note" value="${h(a.note || '')}" placeholder="Ex.: café incluso, cancelamento grátis" autocomplete="off"></label>
+          <label class="span2">Observação<input name="note" value="${h(a.note || '')}" placeholder="Ex.: cancelamento grátis" autocomplete="off"></label>
+          <label class="check span2"><input type="checkbox" name="breakfast" ${a.breakfast ? 'checked' : ''}> ☕ Café da manhã incluso</label>
         </div>
         <div class="dialog-actions"><button class="btn" value="cancel" formnovalidate>Cancelar</button><button class="btn primary" value="ok">${alt ? 'Salvar' : 'Adicionar'}</button></div>
       </form>`;
@@ -2812,6 +2867,7 @@ function stayOptDialog(t, s, alt) {
       const out = { id: a.id || uid() };
       for (const k of ['name', 'url', 'address', 'checkinTime', 'checkoutTime', 'note']) if (fd[k]?.trim()) out[k] = fd[k].trim();
       out.price = Math.round(num(fd.price) * 100) / 100;
+      if (fd.breakfast) out.breakfast = true;
       // mantém a posição se o endereço não mudou
       if (hasPos(a) && (a.address || '') === (out.address || '') && a.name === out.name) { out.lat = a.lat; out.lng = a.lng; }
       resolve(out.name ? out : null);
@@ -2851,6 +2907,7 @@ function stayCard(t, s) {
     s.checkinTime ? `🛎️ check-in ${h(s.checkinTime)}` : '',
     s.arrivalTime ? `🧳 chegada prevista ${h(s.arrivalTime)}` : '',
     s.checkoutTime ? `🚪 check-out ${h(s.checkoutTime)}` : '',
+    s.breakfast ? '☕ café incluso' : '',
   ].filter(Boolean);
   return `
     <article class="res-item res-card">
@@ -2867,8 +2924,7 @@ function stayCard(t, s) {
       </div>
       ${times.length || tr.length ? `<div class="res-times">${times.map((x) => `<span class="res-time">${x}</span>`).join('')}${tr.map((x) => `<span class="res-time res-transfer">${x}</span>`).join('')}</div>` : ''}
       ${early ? `<div class="hint small res-hint">⏰ Você chega às ${h(s.arrivalTime)}, antes do check-in (${h(s.checkinTime)}). Vale pedir early check-in ou guardar as malas.</div>` : ''}
-      ${safeUrl(s.url) ? `<div class="res-links">${resLink(s.url)}</div>` : ''}
-      ${stayOptions(t, s)}
+      <div class="res-foot">${stayOptions(t, s)}${safeUrl(s.url) ? resLink(s.url, 'Reserva') : ''}</div>
       ${editBlock(`stay-${s.id}`, 'Editar hospedagem', `
         <div class="form-grid">
           ${inp(`stay:${s.id}.name`, 'Nome', s.name, 'text', 'data-rerender')}
@@ -2881,6 +2937,12 @@ function stayCard(t, s) {
           ${inp(`stay:${s.id}.code`, 'Nº da reserva', s.code)}
           ${linkField('stay', s)}
           ${addressField(t, 'stay', s, '', 'Endereço', 'Rua, número, cidade')}
+        </div>
+        <div class="checks">
+          <label class="check">
+            <input type="checkbox" data-bind="stay:${s.id}.breakfast" data-type="check" data-rerender ${s.breakfast ? 'checked' : ''}>
+            <span><b>☕ Café da manhã incluso</b><small>Sem café, os dias em que você acorda aqui ganham a refeição "Café da manhã" para escolher onde tomar (e entra no previsto pelo orçamento de café).</small></span>
+          </label>
         </div>
         ${transferFields(t, s)}
         <div class="edit-foot"><button class="link danger" data-action="del-stay" data-id="${s.id}">Remover hospedagem</button></div>`, !s.name || !hasPos(s))}
@@ -3186,6 +3248,10 @@ function panelReservas(t) {
         </label>`}
         ${inp('trip.startDate', isMulti(t) ? 'Início da viagem' : 'Início', t.startDate, 'date', 'data-header data-rerender')}
         ${inp('trip.endDate', isMulti(t) ? 'Fim da viagem' : 'Fim', t.endDate, 'date', 'data-header data-rerender')}
+        <label class="check span2 tide-toggle">
+          <input type="checkbox" data-bind="trip.tides" data-type="check" data-rerender ${tidesOn(t) ? 'checked' : ''}>
+          <span><b>🌊 Tábua de marés nos dias</b><small>Para viagem de praia/mar: horários de maré alta e baixa de cada dia, até ${TIDE_RANGE_DAYS} dias antes.</small></span>
+        </label>
         ${destsEditor(t)}
         ${inp('trip.travelers', 'Pessoas', t.travelers, 'number')}
         <label>Moeda<select data-bind="trip.currency" data-rerender>${CURRENCIES.map((c) => `<option ${t.currency === c ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -3193,6 +3259,7 @@ function panelReservas(t) {
       <h3 class="sub-h">Orçamento diário previsto</h3>
       <p class="muted small">Almoço e jantar valem quando o dia ainda não tem restaurante escolhido (o café é no hotel). "Lanches e extras" é somado todo dia.</p>
       <div class="form-grid">
+        ${inp('trip.cafeBudget', 'Café da manhã por pessoa', t.cafeBudget, 'number', 'placeholder="Hotéis sem café incluso"')}
         ${inp('trip.almocoBudget', 'Almoço por pessoa', t.almocoBudget, 'number')}
         ${inp('trip.jantarBudget', 'Jantar por pessoa', t.jantarBudget, 'number')}
         ${inp('trip.dailyFood', 'Lanches e extras por dia', t.dailyFood, 'number')}
@@ -3467,7 +3534,7 @@ function panelHoje(t) {
     showBags ? `<a class="hoje-short" href="#/t/${t.id}/malas"><span aria-hidden="true">🧳</span><span class="grow"><b>Malas</b><span class="muted small">${prog.done} de ${prog.total} itens prontos</span></span><span class="hoje-pct">${prog.total ? Math.round((prog.done / prog.total) * 100) : 0}%</span></a>` : '',
     B && B.transfers.length ? `<a class="hoje-short" href="#/t/${t.id}/gastos" data-action="exp-view" data-view="divisao"><span aria-hidden="true">👥</span><span class="grow"><b>Acerto de contas</b><span class="muted small">${B.transfers.slice(0, 2).map((x) => `${h(personName(t, x.from))} → ${h(personName(t, x.to))} ${money(x.amount, t.currency)}`).join(' · ')}</span></span><span aria-hidden="true">›</span></a>` : '',
   ].join('');
-  return chips + note + todayCard(t, i) + hourlyBlock(t, i) + (shortcuts ? `<div class="hoje-shorts">${shortcuts}</div>` : '') + dayNav(t, i, 'hoje-nav');
+  return chips + note + todayCard(t, i) + hourlyBlock(t, i) + tideBlock(t, i) + (shortcuts ? `<div class="hoje-shorts">${shortcuts}</div>` : '') + dayNav(t, i, 'hoje-nav');
 }
 
 // ---------------------------------------------------------------- Modo Viajar: Malas

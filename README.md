@@ -449,3 +449,19 @@ supabase.sql          tabela do banco
 
 - O cartão da hospedagem mostra só um botão: "＋ Comparar com outra opção" ou "🏨 3 opções · até R$ x a menos". A lista, a escolha, a edição e a exclusão ficam num modal. Escolher uma opção fecha o modal, e o aviso tem **Desfazer**.
 
+## Check-in no horário
+
+- No dia da chegada, sem transfer, o hotel entra no roteiro no horário da **chegada prevista** (ou, sem ela, do check-in), entre os passeios. Ex.: voo 9h45, carro 10h30, hotel 11h ("deixar as malas"), passeios à tarde. No fim do dia aparece "volta para a hospedagem". Sem horário, ou com chegada depois do último passeio, o hotel fica só no fim do dia, como antes.
+
+
+## Café da manhã
+
+- Na hospedagem (Editar hospedagem e nas opções) há **☕ Café da manhã incluso**. Nos dias em que você acorda num hotel **sem** café, aparece a refeição **Café da manhã**, com opções e repositório como almoço e jantar; o previsto usa a opção escolhida, a média das opções ou o orçamento **Café da manhã por pessoa** (Reservas → Orçamento diário). Com café incluso, o dia mostra "Incluso no hotel". No 1º dia (chegando) não há café a planejar.
+
+
+## Tábua de marés
+
+- Para viagem de praia/mar: em Reservas, **🌊 Tábua de marés nos dias** (já vem ligada se a mala tem o tipo "Praia"). Cada dia (Roteiro e Hoje) mostra os horários de maré alta e baixa com a altura, e uma curva do dia com os seus passeios em destaque.
+- Fonte: API marinha do Open-Meteo (`sea_level_height_msl`, grátis, sem chave, direto do navegador), cache de 6 h no aparelho, até 16 dias à frente. É previsão de modelo: boa para planejar passeios na maré baixa, não serve para navegação.
+- O cartão da hospedagem ganhou um rodapé de uma linha: opções à esquerda (com a economia possível) e o link da reserva à direita.
+- Código em `js/tides.js`.

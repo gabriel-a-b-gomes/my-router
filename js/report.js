@@ -94,17 +94,17 @@ export function tripReport(t, { plan = true, travel = true, today = new Date().t
       // hospedagens
       out.push('### Hospedagens');
       const st = act(d.stays);
-      out.push(table(['Hotel', 'Check-in', 'Check-out', 'Noites', 'Preço', 'Por noite', 'Transfer'], st.map((s) => {
+      out.push(table(['Hotel', 'Check-in', 'Check-out', 'Noites', 'Preço', 'Por noite', 'Café', 'Transfer'], st.map((s) => {
         const nn = nightsOf(s);
         const tr = transferCostOf(d.stays, s);
-        return [s.name, `${d2(s.checkin)}${s.checkinTime ? ` ${s.checkinTime}` : ''}`, `${d2(s.checkout)}${s.checkoutTime ? ` ${s.checkoutTime}` : ''}`, nn, m(s.price), nn ? m(num(s.price) / nn) : '—', tr ? m(tr) : ''];
+        return [s.name, `${d2(s.checkin)}${s.checkinTime ? ` ${s.checkinTime}` : ''}`, `${d2(s.checkout)}${s.checkoutTime ? ` ${s.checkoutTime}` : ''}`, nn, m(s.price), nn ? m(num(s.price) / nn) : '—', s.breakfast ? 'incluso' : 'não', tr ? m(tr) : ''];
       })));
       for (const s of st) {
         if (!num(s.price)) gaps.push(`Hospedagem "${s.name || 'sem nome'}" sem preço.`);
         if (s.note) out.push(`- _${s.name}:_ ${s.note}`);
         if (s.alts?.length) {
           out.push(`**Opções para ${s.name} (${d2(s.checkin)}–${d2(s.checkout)}):**`);
-          out.push(table(['Opção', 'Preço', 'Diferença', 'Obs.'], [[`${s.name} (escolhida)`, m(s.price), '', s.note || ''], ...s.alts.map((a) => [a.name, m(a.price), `${num(a.price) - num(s.price) >= 0 ? '+' : '−'}${m(Math.abs(num(a.price) - num(s.price)))}`, a.note || ''])]));
+          out.push(table(['Opção', 'Preço', 'Diferença', 'Café', 'Obs.'], [[`${s.name} (escolhida)`, m(s.price), '', s.breakfast ? 'incluso' : 'não', s.note || ''], ...s.alts.map((a) => [a.name, m(a.price), `${num(a.price) - num(s.price) >= 0 ? '+' : '−'}${m(Math.abs(num(a.price) - num(s.price)))}`, a.breakfast ? 'incluso' : 'não', a.note || ''])]));
         }
       }
       // carro

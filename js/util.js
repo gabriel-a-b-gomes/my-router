@@ -96,6 +96,7 @@ export const modeFor = (trip, i) => (carOn(trip, tripDays(trip)[i]) ? 'driving-c
 // ---------- refeições ----------
 // Café da manhã é sempre no hotel. Almoço e jantar têm opções de restaurante; a escolhida entra no roteiro.
 export const MEALS = {
+  cafe: { icon: '☕', label: 'Café da manhã', time: '08:00' },
   almoco: { icon: '🍽️', label: 'Almoço', time: '12:30' },
   jantar: { icon: '🌙', label: 'Jantar', time: '20:00' },
 };
@@ -106,6 +107,16 @@ export const FOOD_STYLES = {
 };
 // opção de restaurante ainda não escolhida: fica fora do roteiro e da rota
 export const isOption = (p) => p.category === 'comida' && !!p.meal && !p.chosen;
+// Refeições de um dia. Café da manhã só entra quando se acorda numa hospedagem SEM café incluso
+// (stay.breakfast); com café incluso ele é do hotel, e no 1º dia (chegando) não há café a planejar.
+export function breakfastStay(trip, i) {
+  const date = tripDays(trip)[i];
+  return date ? morningStay(trip, date) : null;
+}
+export function dayMeals(trip, i) {
+  const ms = breakfastStay(trip, i);
+  return Object.keys(MEALS).filter((m) => m !== 'cafe' || (ms && !ms.breakfast));
+}
 export const mealOptions = (trip, i, meal) => act(trip.places).filter((p) => p.day === i && p.category === 'comida' && p.meal === meal);
 // restaurantes: custo por pessoa × pessoas; demais lugares: custo total
 export const placeCost = (trip, p) => (p.category === 'comida' ? num(p.costPP) * Math.max(1, num(trip.travelers)) : num(p.cost));
@@ -268,6 +279,17 @@ export function dayPlan(trip, i) {
     const k = afterFlight ? 0 : slotByTime(places, fmtTime(car.pickupAt), 0);
     mid.splice(k, 0, { ...pickup, owner: 'pickup', kind: 'anchor' });
   }
+  // Chegada ao hotel sem transfer: entra no horário da chegada prevista (ou do check-in), entre os passeios
+  // — e não só no fim do dia. Ex.: voo 9h45, carro 10h30, hotel 11h (deixar as malas), passeios à tarde.
+  let checkin = null;
+  if (!hop && !tIn && nsT && nsT.checkin === date && hasPos(nsT) && (nsT.arrivalTime || nsT.checkinTime) && !(a.start && samePos(a.start, nsT))) {
+    const placesOnly = mid.filter((x) => x.kind === 'place');
+    const k = slotByTime(placesOnly, nsT.arrivalTime || nsT.checkinTime, placesOnly.length);
+    if (k < placesOnly.length) {
+      mid.splice(mid.indexOf(placesOnly[k]), 0, { lat: nsT.lat, lng: nsT.lng, name: nsT.name || 'Hospedagem', icon: '🏨', owner: 'checkin', kind: 'anchor' });
+      checkin = nsT;
+    }
+  }
   if (ret) {
     const placesOnly = mid.filter((x) => x.kind === 'place');
     let k = beforeFlight ? mid.length : slotByTime(placesOnly, fmtTime(car.returnAt), placesOnly.length);
@@ -337,7 +359,7 @@ export function dayPlan(trip, i) {
     if (cat === 'rental' && !carLeg) cat = 'drive'; // sem carro alugado nesse trecho
     legs.push({ cat, auto, manual: cat !== auto, carLeg });
   }
-  return { date, car, items, points, owners, legs, start: a.start, end: a.end, pickup, ret, afterFlight, beforeFlight, transferIn: tIn, transferOut: tOut, hop };
+  return { date, car, items, points, owners, legs, start: a.start, end: a.end, pickup, ret, afterFlight, beforeFlight, transferIn: tIn, transferOut: tOut, hop, checkin };
 }
 
 // Distância do voo em linha reta entre os aeroportos (km), quando os dois estão no mapa.
@@ -489,7 +511,7 @@ export function plannedDay(trip, i) {
   const date = tripDays(trip)[i];
   const car = carOn(trip, date);
   const ps = dayPlaces(trip, i);
-  const meals = Object.keys(MEALS).map((m) => mealPlan(trip, i, m));
+  const meals = dayMeals(trip, i).map((m) => mealPlan(trip, i, m));
   const mealsTotal = meals.reduce((s, m) => s + m.value, 0);
   // restaurantes do dia que não são almoço/jantar (ex.: um lanche à tarde)
   const otherFood = ps.filter((p) => p.category === 'comida' && !p.meal).reduce((s, p) => s + placeCost(trip, p), 0);
@@ -607,6 +629,7 @@ export function normalizeTrip(t) {
   }
   for (const k of PKG_KEYS) for (const x of t[k]) { delete x.group; delete x.active; }
   for (const f of t.flights) f.leg ??= '';
+  t.cafeBudget ??= 0; // café da manhã fora do hotel (hospedagem sem café incluso)
   t.almocoBudget ??= 0; // orçamento por pessoa quando não há restaurante escolhido
   t.jantarBudget ??= 0;
   for (const p of t.places) {
@@ -683,7 +706,7 @@ export function clonePackageData(data) {
 // ---------- opções de hospedagem por período ----------
 // Cada estadia guarda as outras opções em s.alts. O período (datas, chegada, transfers) é da estadia;
 // trocar de opção só troca os dados do hotel.
-export const STAY_HOTEL_KEYS = ['name', 'address', 'lat', 'lng', 'price', 'url', 'code', 'checkinTime', 'checkoutTime', 'note'];
+export const STAY_HOTEL_KEYS = ['name', 'address', 'lat', 'lng', 'price', 'url', 'code', 'checkinTime', 'checkoutTime', 'note', 'breakfast'];
 export const hotelOf = (s) => Object.fromEntries(STAY_HOTEL_KEYS.filter((k) => s[k] !== undefined && s[k] !== null && s[k] !== '').map((k) => [k, s[k]]));
 /** Escolhe a opção `altId`; a hospedagem que estava escolhida vira opção. Retorna o id dela (para desfazer). */
 export function useStayOption(s, altId) {
