@@ -436,3 +436,16 @@ supabase.sql          tabela do banco
 - Nos gastos há a categoria **Translado**, para comparar o gasto real com o previsto.
 - Dados: lugar `arriveBy: 'boat'`, `arrivePrice`, `arrivePP`, `arriveNote`; outros pontos (hotel, retirada…) em `trip.legCost["data:dono"] = {price, pp, note}`.
 
+## Documento para IA
+
+- Em **Planejar → Resumo**, o botão **"🤖 Documento da viagem para IA"** gera um documento com duas partes, que você escolhe:
+  - **Plano**: visão geral, custos previstos (com opcionais à parte), pacotes, voos, hospedagens e suas opções, carro, taxas, premissas do dia a dia e o roteiro dia a dia (horários, custos, como chegar, translados, atrações e refeições).
+  - **Viagem**: previsto × gasto por categoria, gastos por dia, por categoria e forma de pagamento, todos os lançamentos, divisão entre pessoas e malas.
+- No topo vai uma instrução curta para a IA; no fim, a lista de **dados faltando ou estimados** (passeios sem custo, dias vazios, hotéis sem preço…), para a IA saber o que é estimativa.
+- Saídas: **Copiar texto** (colar direto numa conversa), **Baixar .md** e **Salvar PDF** (pela impressão do navegador). Para IA, o texto/.md é melhor: as tabelas chegam inteiras.
+- Código em `js/report.js` (`tripReport` gera o Markdown; `reportHtml` monta a página para o PDF).
+
+## Opções de hospedagem em modal
+
+- O cartão da hospedagem mostra só um botão: "＋ Comparar com outra opção" ou "🏨 3 opções · até R$ x a menos". A lista, a escolha, a edição e a exclusão ficam num modal. Escolher uma opção fecha o modal, e o aviso tem **Desfazer**.
+

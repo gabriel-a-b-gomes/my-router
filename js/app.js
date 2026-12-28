@@ -8,6 +8,7 @@ import {
   normText, cityOfTrip, sameCity, placeName, isMulti, tripDests, destOn, destLeaving, destTitle, destFull, destIssues, syncDests, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
 } from './util.js';
 import { PACK_CATS, TRIP_TYPES, ensurePacking } from './packing.js';
+import { tripReport, reportHtml } from './report.js';
 import {
   BAG_TYPES, ensurePeople, personName, addPerson, removePerson, ensureBags, bagsOf, bagLabel, bagIcon, addBag, removeBag,
   bagList, personProgress, moveItem, splitOf, hasPayer, balances, expensesCsv,
@@ -947,6 +948,7 @@ function renderPanel() {
   if (ui.tab === 'roteiro' && ui.day !== 'all') scheduleRoutes(t, [ui.day]);
   else if (ui.tab === 'hoje') scheduleRoutes(t, [ui.hojeDay]);
   else if (ui.tab !== 'gastos' && ui.tab !== 'malas') scheduleRoutes(t, tripDays(t).map((_, i) => i));
+  refreshStayOpts();
 }
 
 // ---------------------------------------------------------------- tempo (Open-Meteo)
@@ -2713,19 +2715,24 @@ function transferFields(t, s) {
     <p class="muted small">O valor entra no Resumo junto com as reservas (como já pago) e no custo do pacote. Numa troca de hotel, conta uma vez só.</p>`;
 }
 
-// opções de hospedagem do mesmo período (como as opções de restaurante): uma escolhida, as outras de reserva
-function stayOptions(t, s, nights) {
+// opções de hospedagem do mesmo período: no cartão só um botão; a lista fica num modal
+function stayOptions(t, s) {
+  const alts = s.alts || [];
+  if (!alts.length) {
+    return `<div class="stay-opts-line"><button class="opt-chip" data-action="stay-opt-add" data-stay="${s.id}" title="Cadastrar outro hotel para as mesmas datas e comparar">＋ Comparar com outra opção</button></div>`;
+  }
+  const cur = num(s.price);
+  const cheapest = Math.min(...alts.map((a) => num(a.price)).filter(Boolean), Infinity);
+  const save = cur && cheapest < cur ? cur - cheapest : 0;
+  return `<div class="stay-opts-line"><button class="opt-chip has" data-action="stay-opts" data-stay="${s.id}" aria-haspopup="dialog">
+    <span aria-hidden="true">🏨</span> <b>${alts.length + 1} opções</b>${save ? `<span class="opt-chip-save">até ${money(save, t.currency)} a menos</span>` : ''}<span class="opt-chip-go" aria-hidden="true">›</span>
+  </button></div>`;
+}
+function stayOptsBody(t, s) {
   const alts = s.alts || [];
   const c = t.currency;
+  const nights = s.checkin && s.checkout ? daysBetween(s.checkin, s.checkout) : 0;
   const per = (v) => (nights && num(v) ? `${money(num(v) / nights, c)}/noite` : '');
-  if (!alts.length) {
-    return `<div class="stay-opts no-opts">
-      <button class="opt-add-row" data-action="stay-opt-add" data-stay="${s.id}">
-        <span class="opt-plus" aria-hidden="true">＋</span>
-        <span class="grow"><b>Outra opção para este período</b><small>Compare hotéis nas mesmas datas e troque com um toque</small></span>
-      </button>
-    </div>`;
-  }
   const cur = num(s.price);
   const row = (a) => {
     const diff = num(a.price) - cur;
@@ -2733,7 +2740,7 @@ function stayOptions(t, s, nights) {
       <li class="stay-opt">
         <button class="stay-opt-main" data-action="stay-opt-use" data-stay="${s.id}" data-id="${a.id}" aria-label="Escolher ${h(a.name || 'opção')}">
           <span class="opt-radio" aria-hidden="true"></span>
-          <span class="grow"><b>${h(a.name || 'Opção sem nome')}</b><small class="muted">${[per(a.price), hasPos(a) ? '' : a.address ? 'localiza ao escolher' : 'sem endereço'].filter(Boolean).join(' · ')}</small></span>
+          <span class="grow"><b>${h(a.name || 'Opção sem nome')}</b><small class="muted">${[per(a.price), a.note ? h(a.note) : '', hasPos(a) ? '' : a.address ? 'localiza ao escolher' : 'sem endereço'].filter(Boolean).join(' · ')}</small></span>
           <span class="opt-price"><b>${num(a.price) ? money(a.price, c) : '—'}</b>${num(a.price) && cur ? `<small class="${diff > 0 ? 'error' : diff < 0 ? 'ok' : 'muted'}">${diff ? `${diff > 0 ? '+' : '−'}${money(Math.abs(diff), c)}` : 'mesmo valor'}</small>` : ''}</span>
         </button>
         ${safeUrl(a.url) ? `<a class="icon small-icon" href="${h(safeUrl(a.url))}" target="_blank" rel="noopener" aria-label="Abrir link de ${h(a.name || 'opção')}" title="Abrir link">↗</a>` : ''}
@@ -2741,17 +2748,40 @@ function stayOptions(t, s, nights) {
         <button class="icon small-icon danger" data-action="stay-opt-del" data-stay="${s.id}" data-id="${a.id}" aria-label="Excluir ${h(a.name || 'opção')}" title="Excluir">✕</button>
       </li>`;
   };
-  const cheapest = [cur, ...alts.map((a) => num(a.price))].filter(Boolean).sort((a, b) => a - b)[0];
   return `
-    <div class="stay-opts">
-      <div class="stay-opts-head"><b>Opções para este período</b><span class="muted small">${alts.length + 1} hotéis${cheapest && cur > cheapest ? ` · a mais barata sai ${money(cur - cheapest, c)} a menos` : ''}</span></div>
+    <div class="dialog-body stay-opts-dlg">
+      <div class="dlg-head"><div class="grow"><h2>Opções de hospedagem</h2><p class="muted small">${s.checkin ? `${fmtDate(s.checkin)} → ${fmtDate(s.checkout)}` : 'Mesmo período'}${nights ? ` · ${nights} noite${nights > 1 ? 's' : ''}` : ''} · toque numa opção para escolher</p></div>
+        <button class="icon" data-close aria-label="Fechar">✕</button></div>
       <ul class="stay-opt-list">
         <li class="stay-opt on"><span class="stay-opt-main"><span class="opt-radio" aria-hidden="true"></span><span class="grow"><b>${h(s.name || 'Hospedagem sem nome')}</b><small class="muted">${['escolhida', per(s.price)].filter(Boolean).join(' · ')}</small></span><span class="opt-price"><b>${cur ? money(cur, c) : '—'}</b></span></span></li>
         ${alts.map(row).join('')}
       </ul>
       <button class="opt-add-row compact" data-action="stay-opt-add" data-stay="${s.id}"><span class="opt-plus" aria-hidden="true">＋</span><b>Adicionar opção</b></button>
+      <p class="muted small">As datas, a chegada e os transfers são da estadia: não mudam ao trocar de hotel.</p>
     </div>`;
 }
+function openStayOpts(t, s) {
+  document.getElementById('stay-opts-dialog')?.remove();
+  const dlg = document.createElement('dialog');
+  dlg.id = 'stay-opts-dialog';
+  dlg.className = 'dialog';
+  dlg.dataset.stay = s.id;
+  dlg.innerHTML = stayOptsBody(t, s);
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.addEventListener('close', () => setTimeout(() => dlg.remove(), 200));
+  dlg.showModal();
+}
+// mantém o modal de opções em dia depois de escolher/editar/excluir (e do "Desfazer")
+function refreshStayOpts() {
+  const dlg = document.getElementById('stay-opts-dialog');
+  if (!dlg?.open) return;
+  const t = trip();
+  const s = t?.stays.find((x) => x.id === dlg.dataset.stay);
+  if (!s || !s.alts?.length) return dlg.close();
+  dlg.innerHTML = stayOptsBody(t, s);
+}
+
 // janela para criar/editar uma opção. Resolve com o objeto ou null
 function stayOptDialog(t, s, alt) {
   return new Promise((resolve) => {
@@ -2838,7 +2868,7 @@ function stayCard(t, s) {
       ${times.length || tr.length ? `<div class="res-times">${times.map((x) => `<span class="res-time">${x}</span>`).join('')}${tr.map((x) => `<span class="res-time res-transfer">${x}</span>`).join('')}</div>` : ''}
       ${early ? `<div class="hint small res-hint">⏰ Você chega às ${h(s.arrivalTime)}, antes do check-in (${h(s.checkinTime)}). Vale pedir early check-in ou guardar as malas.</div>` : ''}
       ${safeUrl(s.url) ? `<div class="res-links">${resLink(s.url)}</div>` : ''}
-      ${stayOptions(t, s, nights)}
+      ${stayOptions(t, s)}
       ${editBlock(`stay-${s.id}`, 'Editar hospedagem', `
         <div class="form-grid">
           ${inp(`stay:${s.id}.name`, 'Nome', s.name, 'text', 'data-rerender')}
@@ -3702,8 +3732,79 @@ function panelDivisao(t) {
 }
 
 function panelResumo(t) {
-  if (ui.resTab !== 'custos') return resumoTabs(t) + placesSummary(t, ui.resTab);
-  return resumoTabs(t) + panelResumoCustos(t);
+  const ai = `<button class="ai-doc-btn" data-action="ai-doc"><span aria-hidden="true">🤖</span><span class="grow"><b>Documento da viagem para IA</b><small>Plano e viagem em texto organizado, para pedir insights e ajuda nas decisões</small></span><span aria-hidden="true">›</span></button>`;
+  if (ui.resTab !== 'custos') return resumoTabs(t) + ai + placesSummary(t, ui.resTab);
+  return resumoTabs(t) + ai + panelResumoCustos(t);
+}
+
+// documento para IA: escolher as partes e copiar, baixar (.md) ou salvar em PDF
+function aiDocDialog(t) {
+  document.getElementById('ai-doc-dialog')?.remove();
+  const sel = { plan: true, travel: (t.expenses || []).length > 0 || tripDays(t).includes(localToday()) };
+  const dlg = document.createElement('dialog');
+  dlg.id = 'ai-doc-dialog';
+  dlg.className = 'dialog';
+  const md = () => tripReport(t, { ...sel, today: localToday() });
+  const fileName = (ext) => `roteiro-${normText(t.name || t.destination || 'viagem').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'viagem'}.${ext}`;
+  const body = () => {
+    const text = sel.plan || sel.travel ? md() : '';
+    const words = text.split(/\s+/).filter(Boolean).length;
+    return `
+      <div class="dialog-body ai-doc">
+        <div class="dlg-head"><div class="grow"><h2>🤖 Documento para IA</h2><p class="muted small">Cole numa conversa com uma IA e peça insights: onde economizar, ritmo dos dias, qual hotel ou pacote vale mais a pena…</p></div>
+          <button class="icon" data-close aria-label="Fechar">✕</button></div>
+        <div class="ai-parts">
+          <label class="ai-part ${sel.plan ? 'on' : ''}"><input type="checkbox" data-part="plan" ${sel.plan ? 'checked' : ''}><span><b>📋 Plano</b><small>Custos previstos, pacotes, voos, hotéis e opções, carro, taxas e roteiro dia a dia</small></span></label>
+          <label class="ai-part ${sel.travel ? 'on' : ''}"><input type="checkbox" data-part="travel" ${sel.travel ? 'checked' : ''}><span><b>🎒 Viagem</b><small>Previsto × gasto, gastos por dia, categoria e pagamento, divisão e malas</small></span></label>
+        </div>
+        ${text ? `<details class="ai-preview"><summary>Ver o texto (${words.toLocaleString('pt-BR')} palavras)</summary><pre>${h(text)}</pre></details>` : '<p class="muted small">Escolha pelo menos uma parte.</p>'}
+        <div class="ai-actions">
+          <button class="btn primary" data-do="copy" ${text ? '' : 'disabled'}>📋 Copiar texto</button>
+          <button class="btn" data-do="md" ${text ? '' : 'disabled'}>⬇ Baixar .md</button>
+          <button class="btn" data-do="pdf" ${text ? '' : 'disabled'}>🖨️ Salvar PDF</button>
+        </div>
+        <p class="muted small">Para IA, prefira <b>copiar</b> ou o arquivo <b>.md</b>: o texto e as tabelas chegam inteiros. O PDF é bom para ler ou imprimir.</p>
+      </div>`;
+  };
+  dlg.innerHTML = body();
+  document.body.appendChild(dlg);
+  dlg.addEventListener('change', (e) => {
+    const k = e.target.dataset?.part;
+    if (!k) return;
+    sel[k] = e.target.checked;
+    dlg.innerHTML = body();
+  });
+  dlg.addEventListener('click', async (e) => {
+    if (e.target === dlg || e.target.closest('[data-close]')) return dlg.close();
+    const act = e.target.closest('[data-do]')?.dataset.do;
+    if (!act) return;
+    const text = md();
+    if (act === 'copy') {
+      try { await navigator.clipboard.writeText(text); toast('Texto copiado. Cole na conversa com a IA.', 'ok'); }
+      catch { const ta = dlg.querySelector('pre'); dlg.querySelector('details')?.setAttribute('open', ''); const r = document.createRange(); r.selectNodeContents(ta); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Não deu para copiar sozinho: o texto está selecionado, use Ctrl+C.', 'warn'); }
+    } else if (act === 'md') {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+      a.download = fileName('md');
+      document.body.appendChild(a); a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      toast('Arquivo .md baixado.', 'ok');
+    } else if (act === 'pdf') {
+      const html = reportHtml(text, t.name || 'Viagem');
+      const frame = document.createElement('iframe');
+      frame.className = 'print-frame';
+      frame.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(frame);
+      frame.contentDocument.open(); frame.contentDocument.write(html); frame.contentDocument.close();
+      setTimeout(() => {
+        try { frame.contentWindow.focus(); frame.contentWindow.print(); toast('Na janela de impressão, escolha "Salvar como PDF".', 'info'); }
+        catch { toast('Não deu para abrir a impressão. Use "Baixar .md".', 'warn'); }
+        setTimeout(() => frame.remove(), 60000);
+      }, 300);
+    }
+  });
+  dlg.addEventListener('close', () => setTimeout(() => dlg.remove(), 200));
+  dlg.showModal();
 }
 
 function panelResumoCustos(t) {
@@ -5090,6 +5191,13 @@ document.addEventListener('click', async (e) => {
         fixGroup(t.flights, g); }
       save();
       return renderPanel();
+    case 'ai-doc':
+      return aiDocDialog(t);
+    case 'stay-opts': {
+      const s = t.stays.find((x) => x.id === el.dataset.stay);
+      if (s) openStayOpts(t, s);
+      return;
+    }
     case 'stay-opt-add':
     case 'stay-opt-edit': {
       const s = t.stays.find((x) => x.id === el.dataset.stay);
@@ -5102,7 +5210,10 @@ document.addEventListener('click', async (e) => {
       save();
       renderPanel();
       locateStayOpt(t, s, alt);
-      if (!old) toast(`"${alt.name}" adicionada como opção. Toque nela para escolher.`, 'ok');
+      if (!old) {
+        if (!document.getElementById('stay-opts-dialog')?.open) openStayOpts(t, s);
+        toast(`"${alt.name}" adicionada como opção. Toque nela para escolher.`, 'ok');
+      }
       return;
     }
     case 'stay-opt-del': {
@@ -5122,6 +5233,7 @@ document.addEventListener('click', async (e) => {
       const before = { name: s.name, price: num(s.price) };
       const back = useStayOption(s, el.dataset.id);
       if (!back) return;
+      document.getElementById('stay-opts-dialog')?.close(); // escolhido: volta ao cartão (e o "Desfazer" fica à mão)
       save();
       renderPanel();
       updateMap();
