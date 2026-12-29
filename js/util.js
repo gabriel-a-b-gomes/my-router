@@ -80,10 +80,22 @@ export function stayTransfer(trip, s, dir) {
   let owner = s, d = dir, linked = null;
   if (dir === 'In') { const p = prevStay(stays, s); if (p) { owner = p; d = 'Out'; linked = p; } }
   else linked = nextStay(stays, s);
-  return { owner, dir: d, linked, on: !!owner[`transfer${d}`], price: num(owner[`transfer${d}Price`]), time: owner[`transfer${d}Time`] || '', note: owner[`transfer${d}Note`] || '' };
+  return { owner, dir: d, linked, on: !!owner[`transfer${d}`], price: num(owner[`transfer${d}Price`]), time: owner[`transfer${d}Time`] || '', note: owner[`transfer${d}Note`] || '', via: transferVia(owner, d) };
 }
+// Trajeto do transfer (opcional): ponto de partida e de chegada no meio do caminho (terminal, porto, rodoviária),
+// e o meio do trecho principal (táxi/van, barco, carro). Os custos de cada trecho vão no "＋ R$" do próprio trecho.
+// Campos na hospedagem dona do transfer: transfer{In|Out}{From|To}{Address,Lat,Lng} e transfer{In|Out}By.
+export function transferVia(owner, d) {
+  const pt = (k) => {
+    const lat = owner[`transfer${d}${k}Lat`], lng = owner[`transfer${d}${k}Lng`];
+    const address = owner[`transfer${d}${k}Address`] || '';
+    return Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng, address, name: address.split(',')[0].trim() || (k === 'From' ? 'Ponto de partida' : 'Ponto de chegada') } : null;
+  };
+  return { from: pt('From'), to: pt('To'), by: owner[`transfer${d}By`] || '' };
+}
+const transferDirCost = (s, d) => num(s[`transfer${d}Price`]);
 /** Valor de transfer que pertence a esta hospedagem (a chegada vinda de outra hospedagem é da anterior). */
-export const transferCostOf = (stays, s) => (s.transferIn && !prevStay(stays, s) ? num(s.transferInPrice) : 0) + (s.transferOut ? num(s.transferOutPrice) : 0);
+export const transferCostOf = (stays, s) => (s.transferIn && !prevStay(stays, s) ? transferDirCost(s, 'In') : 0) + (s.transferOut ? transferDirCost(s, 'Out') : 0);
 export const transferCost = (s) => transferCostOf([], s);
 
 // Carro alugado disponível neste dia (da retirada até a devolução, inclusive).
@@ -274,7 +286,15 @@ export function dayPlan(trip, i) {
   const tIn = !hop && nsT?.transferIn && nsT.checkin === date && !prevStay(staysA, nsT) && hasPos(nsT) && a.start && !samePos(a.start, nsT) && !(afterFlight && pickup) ? nsT : null;
   // Transfer de saída: depois dos passeios, volta à hospedagem (malas) e segue de transfer.
   const tOut = !hop && msT?.transferOut && msT.checkout === date && !nextStay(staysA, msT) && hasPos(msT) && a.end && !samePos(a.end, msT) && !beforeFlight ? msT : null;
-  if (tIn) mid.unshift({ lat: tIn.lat, lng: tIn.lng, name: tIn.name || 'Hospedagem', icon: '🏨', owner: 'transferIn', kind: 'anchor', transfer: 'in' });
+  // pontos do trajeto do transfer (terminal, porto…), na ordem: partida → chegada
+  const viaItems = (st, d) => {
+    const v = transferVia(st, d);
+    return [
+      v.from && { ...v.from, icon: '🚏', owner: `transfer${d}From`, kind: 'anchor', via: d },
+      v.to && { ...v.to, icon: '🚏', owner: `transfer${d}To`, kind: 'anchor', via: d },
+    ].filter(Boolean);
+  };
+  if (tIn) mid.unshift(...viaItems(tIn, 'In'), { lat: tIn.lat, lng: tIn.lng, name: tIn.name || 'Hospedagem', icon: '🏨', owner: 'transferIn', kind: 'anchor', transfer: 'in' });
   if (pickup) {
     const k = afterFlight ? 0 : slotByTime(places, fmtTime(car.pickupAt), 0);
     mid.splice(k, 0, { ...pickup, owner: 'pickup', kind: 'anchor' });
@@ -297,7 +317,7 @@ export function dayPlan(trip, i) {
     else k = mid.length;
     mid.splice(k, 0, { ...ret, owner: 'return', kind: 'anchor' });
   }
-  if (tOut) mid.push({ lat: tOut.lat, lng: tOut.lng, name: tOut.name || 'Hospedagem', icon: '🏨', owner: 'transferOut', kind: 'anchor', transfer: 'out' });
+  if (tOut) mid.push({ lat: tOut.lat, lng: tOut.lng, name: tOut.name || 'Hospedagem', icon: '🏨', owner: 'transferOut', kind: 'anchor', transfer: 'out' }, ...viaItems(tOut, 'Out'));
   if (hop) {
     // no horário do transfer (sem horário: no começo do dia, logo após o check-out)
     const placesOnly = mid.filter((x) => x.kind === 'place');
@@ -305,6 +325,7 @@ export function dayPlan(trip, i) {
     const at = k < placesOnly.length ? mid.indexOf(placesOnly[k]) : mid.length;
     mid.splice(at, 0,
       { lat: hop.from.lat, lng: hop.from.lng, name: hop.from.name || 'Hospedagem', icon: '🏨', owner: 'transferOut', kind: 'anchor', transfer: 'out' },
+      ...viaItems(hop.from, 'Out'),
       { lat: hop.to.lat, lng: hop.to.lng, name: hop.to.name || 'Hospedagem', icon: '🏨', owner: 'transferIn', kind: 'anchor', transfer: 'in' });
   }
   const items = [
@@ -339,6 +360,8 @@ export function dayPlan(trip, i) {
   // Como chegar a cada ponto: automático (regra abaixo) ou escolhido pelo usuário no trecho
   // (lugar: p.arriveBy; retirada/devolução/volta ao hotel: trip.legBy["data:dono"]).
   const byOwner = new Map(items.map((it) => [it.owner, it]));
+  // hospedagem dona de um ponto do trajeto (transferOutFrom → quem tem o transfer de saída do dia…)
+  const byOwnerStay = (o) => (o.startsWith('transferIn') ? (tIn || hop?.to && null) : (tOut || hop?.from)) || null;
   const chosen = (k) => {
     for (const o of owners[k + 1]) {
       const it = byOwner.get(o);
@@ -351,10 +374,16 @@ export function dayPlan(trip, i) {
   for (let k = 0; k < points.length - 1; k++) {
     let auto;
     const carLeg = k >= carFrom && k + 1 <= carUntil;
-    if (owners[k + 1].includes('transferIn') || owners[k].includes('transferOut')) auto = 'transfer';
+    const viaFrom = owners[k].find((o) => /^transfer(In|Out)From$/.test(o));
+    const viaOwner = viaFrom && byOwnerStay(viaFrom);
+    if (viaFrom) auto = (viaOwner && LEG_CATS[viaOwner[`${viaFrom.replace('From', '')}By`]] && viaOwner[`${viaFrom.replace('From', '')}By`]) || 'transfer'; // trecho principal (barco, van…)
+    else if (owners[k + 1].some((o) => /^transfer(In|Out)From$/.test(o)) || owners[k].some((o) => /^transfer(In|Out)To$/.test(o))) auto = 'transfer'; // até o ponto de partida / do ponto de chegada
+    else if (owners[k + 1].includes('transferIn') || owners[k].includes('transferOut')) auto = 'transfer';
     else if (carLeg) auto = 'rental';
     else if (airport[k] || airport[k + 1]) auto = 'transfer';
     else auto = MODE_CAT[trip.mode] || 'foot';
+    // ninguém anda 10 km entre dois pontos: trecho longo "a pé/bike" vira carro/app (o usuário pode trocar)
+    if ((auto === 'foot' || auto === 'bike') && haversineKm({ lat: points[k][0], lng: points[k][1] }, { lat: points[k + 1][0], lng: points[k + 1][1] }) > 10) auto = 'drive';
     let cat = chosen(k) || auto;
     if (cat === 'rental' && !carLeg) cat = 'drive'; // sem carro alugado nesse trecho
     legs.push({ cat, auto, manual: cat !== auto, carLeg });

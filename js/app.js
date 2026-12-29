@@ -2,7 +2,7 @@ import {
   uid, h, num, money, attractionTotals, km, dur, fmtDate, fmtTime, localToday, daysBetween, tripDays, carOn, modeFor,
   dayPlaces, flightsOn, hasPos, dayPlan, dayColor, CATEGORIES, catIcon, EXP_CATS, PAY_METHODS, plannedDay, spentOn,
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
-  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, dayMeals, breakfastStay, PRICE_TAGS, FOOD_STYLES,
+  greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, transferVia, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, dayMeals, breakfastStay, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
   ensurePackages, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
   normText, cityOfTrip, sameCity, placeName, isMulti, tripDests, destOn, destLeaving, destTitle, destFull, destIssues, syncDests, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
@@ -950,6 +950,7 @@ function renderPanel() {
   else if (ui.tab === 'hoje') scheduleRoutes(t, [ui.hojeDay]);
   else if (ui.tab !== 'gastos' && ui.tab !== 'malas') scheduleRoutes(t, tripDays(t).map((_, i) => i));
   refreshStayOpts();
+  refreshTransferModal();
 }
 
 // ---------------------------------------------------------------- tempo (Open-Meteo)
@@ -1229,6 +1230,14 @@ function pickBanner() {
 }
 
 function reopenAttrDialog() {
+  if (ui.reopenTransfer) {
+    const sid = ui.reopenTransfer;
+    ui.reopenTransfer = null;
+    const t = trip();
+    const s = t?.stays.find((x) => x.id === sid);
+    if (s) openTransferModal(t, s);
+    return;
+  }
   if (ui.reopenPlace) {
     const pid = ui.reopenPlace;
     ui.reopenPlace = null;
@@ -1266,7 +1275,7 @@ function startPick(kind, id, prefix, label) {
 
 // Texto usado para buscar a posição de um endereço.
 function locateQuery(t, kind, obj, prefix) {
-  if (kind === 'stay') return obj.address || obj.name;
+  if (kind === 'stay') return prefix ? obj[`${prefix}Address`] || '' : obj.address || obj.name;
   if (kind === 'flight') return obj[`${prefix}Address`] || (obj[prefix] ? `Aeroporto ${obj[prefix]}` : '');
   if (kind === 'car') return obj[`${prefix}Address`] || '';
   return '';
@@ -1284,9 +1293,9 @@ async function locate(t, kind, id, prefix) {
   const obj = objOf(t, kind, id);
   const q = locateQuery(t, kind, obj, prefix);
   if (!q) throw new Error('Preencha o endereço primeiro.');
-  const near = kind === 'stay' ? nearDate(t, obj.checkin) : kind === 'car' ? nearDate(t, (obj[prefix === 'return' ? 'returnAt' : 'pickupAt'] || '').slice(0, 10)) : t.center;
+  const near = kind === 'stay' ? nearDate(t, /^transferOut/.test(prefix || '') ? obj.checkout : obj.checkin) : kind === 'car' ? nearDate(t, (obj[prefix === 'return' ? 'returnAt' : 'pickupAt'] || '').slice(0, 10)) : t.center;
   let r = await geocode(q, near);
-  if (!r.results.length && kind === 'stay' && obj.name && obj.address) r = await geocode(`${obj.name}, ${obj.address}`, near);
+  if (!r.results.length && kind === 'stay' && !prefix && obj.name && obj.address) r = await geocode(`${obj.name}, ${obj.address}`, near);
   const p = r.results[0];
   if (!p) throw new Error('Endereço não encontrado. Use "Marcar no mapa".');
   setPos(obj, prefix, p);
@@ -2160,6 +2169,15 @@ function panelRoteiro(t) {
         const bits = [rf.hop ? '🚐 chegada do transfer' : time ? `🚐 transfer ${h(time)}` : '🚐 transfer', ...checkinBits(st), 'deixar as malas'];
         return ` <span class="muted">· ${bits.join(' · ')}</span>`;
       }
+      const viaM = /^transfer(In|Out)(From|To)$/.exec(owner);
+      if (viaM) {
+        const d = viaM[1], end = viaM[2];
+        const st = d === 'In' ? rf.transferIn : rf.transferOut || rf.hop?.from;
+        if (!st) return '';
+        const by = LEG_CATS[st[`transfer${d}By`]]?.label;
+        if (end === 'From') return ` <span class="muted">· ponto de partida${st[`transfer${d}Time`] ? ` · saída ${h(st[`transfer${d}Time`])}` : ''}${by ? ` · ${h(by.toLowerCase())}` : ''}</span>`;
+        return ' <span class="muted">· ponto de chegada</span>';
+      }
       if (owner === 'transferOut' && (rf.transferOut || rf.hop)) {
         const st = rf.transferOut || rf.hop.from;
         const time = st.transferOutTime;
@@ -2732,6 +2750,99 @@ function transferEnds(t, s) {
   const to = co.end && !(hasPos(s) && Math.abs(co.end.lat - s.lat) < 1e-5 && Math.abs(co.end.lng - s.lng) < 1e-5) ? co.end.name : '';
   return { from, to };
 }
+// trajeto do transfer: ponto de partida e de chegada (terminal, porto, rodoviária) e o custo de chegar/sair deles
+function viaFields(t, o, d, fromLabel, toLabel) {
+  const v = transferVia(o, d);
+  const has = v.from || v.to || o[`transfer${d}FromAddress`] || o[`transfer${d}ToAddress`] || v.by;
+  const BY = [['', '🚐', 'Táxi / van'], ['boat', '⛵', 'Barco / lancha'], ['drive', '🚗', 'Carro / app'], ['transfer', '🚌', 'Ônibus']];
+  const stop = (end, title, hint) => {
+    const prefix = `transfer${d}${end}`;
+    const busyKey = `loc-stay-${o.id}-${prefix}`;
+    const located = posOf(o, prefix);
+    return `
+      <div class="via-stop ${located ? 'ok' : ''}">
+        <div class="via-stop-head"><span class="via-dot" aria-hidden="true">🚏</span><b>${title}</b>
+          <span class="via-status ${located ? 'ok' : 'muted'}">${ui.busy[busyKey] ? 'procurando…' : located ? '✓ no mapa' : 'fora do mapa'}</span></div>
+        <div class="via-stop-grid">
+          <span class="input-with-btn">
+            <input data-bind="stay:${o.id}.${prefix}Address" data-coords="${prefix}" value="${h(o[`${prefix}Address`] || '')}" placeholder="${h(hint)}" aria-label="${title}">
+            <button class="icon" data-action="locate" data-kind="stay" data-id="${o.id}" data-prefix="${prefix}" title="Buscar no mapa" aria-label="Buscar ${title.toLowerCase()} no mapa" ${ui.busy[busyKey] ? 'disabled' : ''}>${ui.busy[busyKey] ? '<span class="spin-sm"></span>' : '🔎'}</button>
+            <button class="icon" data-action="pick" data-kind="stay" data-id="${o.id}" data-prefix="${prefix}" data-label="${h(title.toLowerCase())}" title="Marcar no mapa" aria-label="Marcar ${title.toLowerCase()} no mapa">📍</button>
+          </span>
+        </div>
+      </div>`;
+  };
+  return `
+    <details class="transfer-via" ${has ? 'open' : ''}>
+      <summary><span>🚏 Trajeto</span> <small>ponto de partida e de chegada · barco, ônibus, van…</small></summary>
+      <div class="via-body">
+        ${stop('From', 'Partida', 'Ex.: Terminal Náutico, Salvador')}
+        <div class="via-link">
+          <span class="via-line" aria-hidden="true"></span>
+          <label class="via-by"><span class="sr-only">Meio do trecho principal</span>
+            <select data-bind="stay:${o.id}.transfer${d}By" data-rerender>
+              ${BY.map(([k, ic, l]) => `<option value="${k}" ${(o[`transfer${d}By`] || '') === k ? 'selected' : ''}>${ic} ${l}</option>`).join('')}
+            </select>
+          </label>
+          <span class="via-line" aria-hidden="true"></span>
+        </div>
+        ${stop('To', 'Chegada', 'Ex.: Porto de Morro de São Paulo')}
+      </div>
+      <p class="via-foot small muted">No dia: ${h(fromLabel)} → 🚏 partida → 🚏 chegada → ${h(toLabel)}. O valor de cada trecho (táxi até o terminal, barco…) vai no “＋ R$” do trecho, no roteiro do dia.</p>
+    </details>`;
+}
+// no "Editar hospedagem" fica só um resumo; os campos do transfer abrem num modal
+function transferSummary(t, s) {
+  const line = (dir) => {
+    const x = stayTransfer(t, s, dir);
+    const icon = dir === 'In' ? '🛬' : '🛫';
+    const label = dir === 'In' ? 'Chegada' : 'Saída';
+    if (!x.on) return `<span class="tr-sum off">${icon} ${label}: <span class="muted">sem transfer</span></span>`;
+    const by = { boat: '⛵', drive: '🚗', transfer: '🚌' }[x.via.by] || '';
+    const bits = [x.price ? money(x.price, t.currency) : '', x.time ? h(x.time) : '', x.via.from || x.via.to ? `${by ? `${by} ` : ''}via ${h([x.via.from?.name, x.via.to?.name].filter(Boolean).join(' → '))}` : '', x.linked ? `${dir === 'In' ? 'de' : 'para'} ${h(x.linked.name || 'outra hospedagem')}` : ''].filter(Boolean);
+    return `<span class="tr-sum on">${icon} ${label}: <b>${bits.join(' · ') || 'sim'}</b></span>`;
+  };
+  return `
+    <div class="tr-summary">
+      <div class="tr-summary-head"><h3 class="sub-h">🚐 Transfer</h3><button class="btn small" data-action="transfer-open" data-stay="${s.id}">Configurar transfer</button></div>
+      <div class="tr-sum-lines">${line('In')}${line('Out')}</div>
+    </div>`;
+}
+function openTransferModal(t, s) {
+  document.getElementById('transfer-dialog')?.remove();
+  const dlg = document.createElement('dialog');
+  dlg.id = 'transfer-dialog';
+  dlg.className = 'dialog';
+  dlg.dataset.stay = s.id;
+  dlg.innerHTML = transferModalBody(t, s);
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.addEventListener('close', () => setTimeout(() => dlg.remove(), 200));
+  dlg.showModal();
+}
+function transferModalBody(t, s) {
+  return `
+    <div class="dialog-body transfer-dlg">
+      <div class="dlg-head"><div class="grow"><h2>🚐 Transfer</h2><p class="muted small">${h(s.name || 'Hospedagem')}${s.checkin ? ` · ${fmtDate(s.checkin)} → ${fmtDate(s.checkout)}` : ''}</p></div>
+        <button class="icon" data-close aria-label="Fechar">✕</button></div>
+      ${transferFields(t, s)}
+      <div class="dialog-actions"><button class="btn primary" data-close>Concluir</button></div>
+    </div>`;
+}
+// mantém o modal do transfer em dia (marcar/desmarcar, trajeto localizado…) preservando o scroll
+function refreshTransferModal() {
+  const dlg = document.getElementById('transfer-dialog');
+  if (!dlg?.open) return;
+  const t = trip();
+  const s = t?.stays.find((x) => x.id === dlg.dataset.stay);
+  if (!s) return dlg.close();
+  const body = dlg.querySelector('.transfer-dlg');
+  const y = dlg.scrollTop, focusBind = document.activeElement?.dataset?.bind;
+  dlg.innerHTML = transferModalBody(t, s);
+  dlg.scrollTop = y;
+  if (focusBind) dlg.querySelector(`[data-bind="${focusBind}"]`)?.focus();
+}
+
 function transferFields(t, s) {
   const { from, to } = transferEnds(t, s);
   const cc = t.currency;
@@ -2760,7 +2871,8 @@ function transferFields(t, s) {
           ${inp(`stay:${o.id}.transfer${d}Price`, `Valor (${cc})`, o[`transfer${d}Price`], 'number', 'data-rerender')}
           ${inp(`stay:${o.id}.transfer${d}Time`, 'Horário', o[`transfer${d}Time`], 'time', 'data-rerender')}
           ${inp(`stay:${o.id}.transfer${d}Note`, 'Empresa / contato', o[`transfer${d}Note`], 'text', 'placeholder="Ex.: Translado Sol, (82) 9…"', 'span2')}
-        </div>` : ''}
+        </div>
+        ${viaFields(t, o, d, isIn ? (from || 'origem') : s.name || 'hospedagem', isIn ? s.name || 'hospedagem' : (to || 'destino'))}` : ''}
       </div>`;
   };
   return `
@@ -2898,7 +3010,9 @@ function stayCard(t, s) {
   const chip = (dir, icon) => {
     const x = stayTransfer(t, s, dir);
     if (!x.on) return '';
-    return `${icon} transfer${x.price ? ` ${money(x.price, t.currency)}` : ''}${x.time ? ` · ${h(x.time)}` : ''}${dir === 'In' && x.linked ? ` · de ${h(x.linked.name || 'hotel anterior')}` : ''}${dir === 'Out' && x.linked ? ` · para ${h(x.linked.name || 'próximo hotel')}` : ''}`;
+    const total = x.price;
+    const by = { boat: '⛵', drive: '🚗', transfer: '🚐' }[x.via.by] || '';
+    return `${icon} transfer${total ? ` ${money(total, t.currency)}` : ''}${x.time ? ` · ${h(x.time)}` : ''}${dir === 'In' && x.linked ? ` · de ${h(x.linked.name || 'hotel anterior')}` : ''}${dir === 'Out' && x.linked ? ` · para ${h(x.linked.name || 'próximo hotel')}` : ''}${x.via.from || x.via.to ? ` · ${by ? `${by} ` : ''}via ${h((x.via.from || x.via.to).name)}` : ''}`;
   };
   const tr = [chip('In', '🛬'), chip('Out', '🛫')].filter(Boolean);
   const ownTransfer = transferCostOf(act(t.stays), s);
@@ -2944,7 +3058,7 @@ function stayCard(t, s) {
             <span><b>☕ Café da manhã incluso</b><small>Sem café, os dias em que você acorda aqui ganham a refeição "Café da manhã" para escolher onde tomar (e entra no previsto pelo orçamento de café).</small></span>
           </label>
         </div>
-        ${transferFields(t, s)}
+        ${transferSummary(t, s)}
         <div class="edit-foot"><button class="link danger" data-action="del-stay" data-id="${s.id}">Remover hospedagem</button></div>`, !s.name || !hasPos(s))}
     </article>`;
 }
@@ -5144,6 +5258,7 @@ document.addEventListener('click', async (e) => {
 
     // posições
     case 'pick':
+      if (el.closest('#transfer-dialog')) { ui.reopenTransfer = el.closest('#transfer-dialog').dataset.stay; el.closest('dialog').close(); }
       return startPick(el.dataset.kind, el.dataset.id, el.dataset.prefix || '', el.dataset.label || 'o local');
     case 'pick-cancel':
       cancelPick();
@@ -5258,6 +5373,11 @@ document.addEventListener('click', async (e) => {
         fixGroup(t.flights, g); }
       save();
       return renderPanel();
+    case 'transfer-open': {
+      const s = t.stays.find((x) => x.id === el.dataset.stay);
+      if (s) openTransferModal(t, s);
+      return;
+    }
     case 'ai-doc':
       return aiDocDialog(t);
     case 'stay-opts': {

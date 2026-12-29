@@ -465,3 +465,12 @@ supabase.sql          tabela do banco
 - Fonte: API marinha do Open-Meteo (`sea_level_height_msl`, grátis, sem chave, direto do navegador), cache de 6 h no aparelho, até 16 dias à frente. É previsão de modelo: boa para planejar passeios na maré baixa, não serve para navegação.
 - O cartão da hospedagem ganhou um rodapé de uma linha: opções à esquerda (com a economia possível) e o link da reserva à direita.
 - Código em `js/tides.js`.
+
+## Trajeto do transfer
+
+- Em cada transfer (chegada, saída e troca de hotel), **"🚏 Trajeto"** cadastra o **ponto de partida** e o **ponto de chegada** (terminal, porto, rodoviária, com busca no mapa) e o **meio do trecho principal** (táxi/van, barco/lancha, carro/app, ônibus).
+- No dia, o caminho vira: hotel A → 🚏 partida (saída no horário do transfer) → trecho principal (ex.: ⛵ barco) → 🚏 chegada → hotel B (deixar as malas) → passeios. Ex.: Salvador → Morro de São Paulo de catamarã.
+- Valores: o transfer tem o seu valor; o deslocamento de cada trecho (táxi até o terminal, do porto até a pousada…) vai no **"＋ R$" do trecho** no roteiro do dia e entra em "Translados entre passeios".
+- Trecho automático "a pé/bike" com mais de 10 km em linha reta passa a ser carro/app (dá para trocar no trecho).
+- Em "Editar hospedagem" o transfer aparece como um resumo de uma linha por sentido (🛬 chegada / 🛫 saída: valor · horário · via …); os campos ficam no modal **Configurar transfer**. "Marcar no mapa" fecha o modal e o reabre depois.
+- Dados: `transfer{In|Out}{From|To}{Address,Lat,Lng}` e `transfer{In|Out}By` na hospedagem dona do transfer.

@@ -1589,3 +1589,53 @@ circle.tide-alta { fill: #1565c0; } circle.tide-baixa { fill: #90caf9; stroke: #
 .tide-toggle input { width: 18px; height: 18px; flex: none; margin-top: .15rem; padding: 0; min-height: 0; }
 .tide-toggle span { display: flex; flex-direction: column; gap: .1rem; font-weight: 400; color: var(--ink); }
 .tide-toggle small { color: var(--muted); font-size: .76rem; }
+
+/* ---------- v31: trajeto do transfer ---------- */
+.transfer-via { margin-top: .7rem; border-top: 1px dashed color-mix(in srgb, var(--primary) 30%, var(--border)); padding-top: .6rem; }
+.transfer-via > summary { padding: .5rem; cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: .4rem; flex-wrap: wrap; }
+.transfer-via > summary::-webkit-details-marker { display: none; }
+.transfer-via > summary span { font-weight: 700; font-size: .86rem; color: var(--primary); }
+.transfer-via > summary small { color: var(--muted); font-size: .76rem; }
+.via-body { display: flex; flex-direction: column; margin-top: .55rem; }
+.via-stop { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-md); padding: .55rem .6rem .6rem; display: flex; flex-direction: column; gap: .4rem; }
+.via-stop.ok { border-color: color-mix(in srgb, var(--ok) 35%, var(--border)); }
+.via-stop-head { display: flex; align-items: center; gap: .4rem; font-size: .86rem; }
+.via-stop-head b { flex: 1; }
+.via-dot { font-size: .95rem; }
+.via-status { font-size: .72rem; font-weight: 600; }
+.via-status.ok { color: var(--ok); }
+.via-stop-grid { display: block; }
+.via-stop-grid .input-with-btn input { min-width: 0; }
+.via-stop-grid .icon { width: 38px; height: 38px; flex: none; }
+.via-cost { display: flex; flex-direction: column; gap: .15rem; font-size: .7rem; font-weight: 600; color: var(--muted); margin: 0; }
+.via-cost span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.via-cost input { text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 520px) { .via-stop-grid { grid-template-columns: 1fr; } .via-cost { flex-direction: row; align-items: center; gap: .5rem; } .via-cost span { flex: 1; } .via-cost input { width: 110px; flex: none; } }
+.via-link { display: flex; align-items: center; gap: .5rem; padding: .3rem 0 .3rem 1.05rem; }
+.via-line { flex: 0 0 2px; align-self: stretch; min-height: 14px; background: repeating-linear-gradient(to bottom, var(--primary) 0 4px, transparent 4px 8px); }
+.via-line:last-child { display: none; }
+.via-by select { font-size: .82rem; font-weight: 600; padding: .35rem 2rem .35rem .65rem; border-radius: 999px; min-height: 0; width: auto; border: 1.5px solid color-mix(in srgb, var(--primary) 40%, var(--border)); background-color: var(--surface); }
+.via-foot { margin: .5rem 0 0; }
+.via-foot b { color: var(--ink); }
+.via-stop input { color: var(--ink); }
+
+/* ---------- v32: transfer em modal ---------- */
+.tr-summary { margin-top: .9rem; border-top: 1px solid var(--border); padding-top: .75rem; display: flex; flex-direction: column; gap: .45rem; }
+.tr-summary-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.tr-summary-head .sub-h { margin: 0; }
+.tr-sum-lines { display: flex; flex-direction: column; gap: .3rem; }
+.tr-sum { font-size: .84rem; padding: .45rem .65rem; border-radius: var(--r-sm); background: var(--surface-2); }
+.tr-sum.on { background: var(--primary-soft); }
+.tr-sum b { font-weight: 600; }
+.transfer-dlg { width: min(620px, 100%); display: flex; flex-direction: column; gap: .75rem; padding: 1.1rem 1.2rem; }
+.transfer-dlg .sub-h { display: none; } /* o título já está no topo do modal */
+.transfer-dlg .checks { gap: .6rem; }
+.transfer-dlg .via-body { padding: 0 .15rem; }
+.transfer-dlg > p { margin: 0; }
+@media (max-width: 520px) { .transfer-dlg { padding: 1rem .85rem; } }
+.transfer-box > .transfer-via { margin: 0 .85rem .85rem; }
+
+/* ---------- v33: etiquetas compridas quebram linha (sem rolagem lateral) ---------- */
+.res-card, .res-card .res-head .grow { min-width: 0; }
+.res-time.res-transfer { white-space: normal; overflow-wrap: anywhere; border-radius: 12px; max-width: 100%; }
+.tr-sum { overflow-wrap: anywhere; }
