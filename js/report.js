@@ -49,11 +49,12 @@ export function tripReport(t, { plan = true, travel = true, today = new Date().t
     `- **Datas:** ${d2(t.startDate)} a ${d2(t.endDate)} (${days.length} dia${days.length === 1 ? '' : 's'})`,
     `- **Pessoas:** ${n}${(t.people || []).length > 1 ? ` (${t.people.map((p) => p.name).join(', ')})` : ''}`,
     `- **Status:** ${status} · **Momento:** ${phase}`,
+    Array.isArray(t.versions) && t.versions.length > 1 ? `- **Versão:** ${t.versions.find((v) => v.id === t.versionId)?.name || '—'} (de ${t.versions.length}: ${t.versions.map((v) => v.name).join(', ')})` : '',
     `- **Previsto total:** ${m(S.planned)}${S.optional ? ` + ${m(S.optional)} em passeios opcionais` : ''} · ${m(S.planned / n)} por pessoa · ${m(S.planned / Math.max(1, days.length))} por dia`,
     `- **Gasto até agora:** ${m(S.spent)} (reservas pagas ${m(S.prepaid)} + lançamentos ${m(S.spent - S.prepaid)})`,
     `- **Distâncias:** ${Math.round(S.km.air)} km de avião, ${Math.round(S.km.ground)} km por terra/água${S.kmCar ? `, ${Math.round(S.kmCar)} km de carro alugado` : ''}`,
   ];
-  out.push(ov.join('\n'));
+  out.push(ov.filter(Boolean).join('\n'));
   if (isMulti(t)) {
     out.push('### Destinos');
     out.push(table(['#', 'Cidade', 'Chega', 'Sai', 'Noites'], tripDests(t).map((d, k) => [k + 1, d.name, d2(d.from), d2(d.to), d.from && d.to ? Math.round((new Date(`${d.to}T12:00`) - new Date(`${d.from}T12:00`)) / 864e5) : '—'])));

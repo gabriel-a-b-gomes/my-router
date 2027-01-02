@@ -4,11 +4,12 @@ import {
   sumAmount, tripSummary, newTrip, flightLeg, carRental, carKm, computedDailies, LEG_CATS, flightKm, flightEnds,
   greatCircle, dayKm, pickupAfterFlight, returnBeforeFlight, haversineKm, transferCostOf, stayTransfer, transferVia, useStayOption, optionalCost, FEE_KINDS, feeTotal, legCostOf, setLegCost, BOAT_KMH, BOAT_DETOUR, dayAnchors, MEALS, dayMeals, breakfastStay, PRICE_TAGS, FOOD_STYLES,
   mealPlan, placeCost, DURATIONS, fmtDuration, isActive, act, groupOf, currentChoices, applyChoices, sameChoices, simulate,
-  ensurePackages, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
+  ensurePackages, normalizeTrip, activePackage, switchPackage, clonePackageData, packageCost, packageData, nightStay, morningStay, disabledPlaces,
   normText, cityOfTrip, sameCity, placeName, isMulti, tripDests, destOn, destLeaving, destTitle, destFull, destIssues, syncDests, libToPlace, libUpsert, libByCity, libFind, libFromPlace,
 } from './util.js';
 import { PACK_CATS, TRIP_TYPES, ensurePacking } from './packing.js';
 import { tripReport, reportHtml } from './report.js';
+import { hasVersions, activeVersion, ensureVersions, addVersion, duplicateVersion, switchVersion, renameVersion, deleteVersion, versionTrip } from './versions.js';
 import { fetchTides, tidesAt, tideInRange, noTideData, minTxt, TIDE_RANGE_DAYS } from './tides.js';
 import {
   BAG_TYPES, ensurePeople, personName, addPerson, removePerson, ensureBags, bagsOf, bagLabel, bagIcon, addBag, removeBag,
@@ -622,7 +623,97 @@ function libSet(el) {
 function setPlan(tr, plan) {
   if (plan) tr.plan = true; else delete tr.plan;
   save();
-  toast(plan ? `"${tr.name || 'Viagem'}" agora é um plano (aba Planos).` : `"${tr.name || 'Plano'}" agora é uma viagem definitiva.`, 'ok');
+  const v = hasVersions(tr) ? activeVersion(tr) : null;
+  toast(plan ? `"${tr.name || 'Viagem'}" agora é um plano (aba Planos)${v ? ': dá para trocar de versão de novo' : ''}.` : `"${tr.name || 'Plano'}" agora é uma viagem definitiva${v ? `, com a versão "${v.name}"` : ''}.`, 'ok');
+}
+
+// ---------------------------------------------------------------- versões (cenários de um plano)
+function versionMetrics(t, v) {
+  const vt = versionTrip(t, v);
+  const S = tripSummary(vt);
+  const days = tripDays(vt).length;
+  return { vt, planned: S.planned, optional: S.optional, days, perPerson: S.planned / Math.max(1, num(vt.travelers)), dest: destTitle(vt) || vt.destination || '—' };
+}
+function versionBar(t) {
+  if (!hasVersions(t)) {
+    return `<div class="ver-bar empty"><span aria-hidden="true">🧪</span><span class="grow"><b>Versões</b><small>Explore cenários deste plano (ex.: econômico × confortável) e compare antes de decidir.</small></span>
+      <button class="btn small" data-action="ver-new">＋ Criar versão</button></div>`;
+  }
+  const v = activeVersion(t);
+  const k = t.versions.indexOf(v) + 1;
+  return `<div class="ver-bar">
+    <span aria-hidden="true">🧪</span>
+    <button class="ver-current" data-action="ver-open" aria-haspopup="dialog"><small>Versão em edição · ${k} de ${t.versions.length}</small><b>${h(v.name)}</b></button>
+    <div class="ver-quick" role="group" aria-label="Trocar de versão">
+      ${t.versions.map((x, i) => `<button class="ver-dot ${x === v ? 'on' : ''}" data-action="ver-use" data-id="${x.id}" title="${h(x.name)}" aria-label="Usar ${h(x.name)}" aria-pressed="${x === v}">${i + 1}</button>`).join('')}
+    </div>
+    <button class="btn small ghost" data-action="ver-compare" title="Comparar as versões lado a lado">⚖️</button>
+    <button class="btn small ghost" data-action="ver-open" aria-label="Gerenciar versões">⋯</button>
+  </div>`;
+}
+function versionsBody(t) {
+  ensureVersions(t);
+  const c = t.currency;
+  const editable = !!t.plan;
+  const Ms = t.versions.map((v) => versionMetrics(t, v));
+  const cheapest = Math.min(...Ms.map((m) => m.planned).filter((x) => x > 0));
+  return `
+    <div class="dialog-body ver-dlg">
+      <div class="dlg-head"><div class="grow"><h2>🧪 Versões</h2><p class="muted small">${editable
+        ? 'Cada versão é uma cópia inteira do planejamento (datas, destinos, voos, hotéis, roteiro…). Toque numa para editar; as outras ficam guardadas.'
+        : 'Viagem definitiva: vale a versão em uso. Se mudar de ideia, escolha outra abaixo.'}</p></div>
+        <button class="icon" data-close aria-label="Fechar">✕</button></div>
+      <ul class="ver-list">
+        ${t.versions.map((v, i) => {
+          const m = Ms[i];
+          const on = v.id === t.versionId;
+          return `
+          <li class="ver-item ${on ? 'on' : ''}">
+            <button class="ver-main" ${on ? 'disabled' : ''} data-action="ver-use" data-id="${v.id}" aria-label="${on ? 'Em uso' : `Usar ${h(v.name)}`}">
+              <span class="opt-radio" aria-hidden="true"></span>
+              <span class="grow"><b>${h(v.name)}</b><small class="muted">${h(m.dest)} · ${m.days} dia${m.days === 1 ? '' : 's'}${m.vt.startDate ? ` · ${dateRange(m.vt)}` : ''}${on ? ' · em uso' : ''}</small></span>
+              <span class="opt-price"><b>${money(m.planned, c)}</b>${m.optional ? `<small class="muted">+ ${money(m.optional, c)}</small>` : ''}${m.planned === cheapest && t.versions.length > 1 ? '<small class="ok">mais barata</small>' : ''}</span>
+            </button>
+            ${editable ? `<span class="ver-tools">
+            <button class="icon small-icon" data-action="ver-ren" data-id="${v.id}" title="Renomear" aria-label="Renomear ${h(v.name)}">✎</button>
+            <button class="icon small-icon" data-action="ver-dup" data-id="${v.id}" title="Duplicar" aria-label="Duplicar ${h(v.name)}">⧉</button>
+            ${on ? '<span class="ver-pad"></span>' : `<button class="icon small-icon danger" data-action="ver-del" data-id="${v.id}" title="Excluir" aria-label="Excluir ${h(v.name)}">✕</button>`}</span>` : ''}
+          </li>`;
+        }).join('')}
+      </ul>
+      <div class="ver-actions">
+        ${editable ? '<button class="opt-add-row compact" data-action="ver-new"><span class="opt-plus" aria-hidden="true">＋</span><b>Nova versão (cópia da atual)</b></button>' : ''}
+        ${t.versions.length > 1 ? '<button class="btn" data-action="ver-compare">⚖️ Comparar versões</button>' : ''}
+      </div>
+      ${editable ? '<p class="muted small">Quando o plano virar viagem definitiva, vale a versão em uso. Gastos, pessoas e malas são da viagem e não mudam entre versões.</p>' : ''}
+    </div>`;
+}
+function openVersions(t) {
+  document.getElementById('ver-dialog')?.remove();
+  const dlg = document.createElement('dialog');
+  dlg.id = 'ver-dialog';
+  dlg.className = 'dialog';
+  dlg.innerHTML = versionsBody(t);
+  document.body.appendChild(dlg);
+  dlg.addEventListener('click', (e) => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
+  dlg.addEventListener('close', () => setTimeout(() => dlg.remove(), 200));
+  dlg.showModal();
+}
+function refreshVersions() {
+  const dlg = document.getElementById('ver-dialog');
+  const t = trip();
+  if (dlg?.open && t) dlg.innerHTML = versionsBody(t);
+}
+// depois de trocar de versão: o dia/lugar aberto pode não existir mais
+function afterVersionSwitch(t) {
+  normalizeTrip(t);
+  ui.detail = null;
+  if (ui.day !== 'all' && ui.day >= tripDays(t).length) ui.day = 'all';
+  ui.hojeDay = null;
+  save();
+  route();
+  scheduleRoutes(t, tripDays(t).map((_, i) => i));
+  refreshVersions();
 }
 
 // ---------------------------------------------------------------- comparar viagens
@@ -646,10 +737,17 @@ function compareMetrics(t) {
 }
 function renderCompare() {
   app.dataset.view = 'compare';
-  const list = [...store.data.trips].filter((t) => !t.cancelled).sort((a, b) => (a.startDate || '9').localeCompare(b.startDate || '9'));
-  ui.cmpIds = ui.cmpIds.filter((id) => list.some((t) => t.id === id));
-  if (ui.cmpIds.length < 2) ui.cmpIds = [...new Set([...ui.cmpIds, ...list.map((t) => t.id)])].slice(0, Math.min(2, list.length));
-  const sel = ui.cmpIds.map((id) => list.find((t) => t.id === id)).filter(Boolean);
+  const trips = [...store.data.trips].filter((t) => !t.cancelled).sort((a, b) => (a.startDate || '9').localeCompare(b.startDate || '9'));
+  // cada versão de um plano entra como uma opção à parte ("Bahia · Econômica")
+  const list = trips.flatMap((t) => (hasVersions(t)
+    ? t.versions.map((v) => Object.assign(versionTrip(t, v), { _key: `${t.id}@${v.id}`, _vname: v.name, _tripId: t.id }))
+    : [{ ...t, _key: t.id, _tripId: t.id }]));
+  const keyOf = (x) => x._key;
+  // id antigo de uma viagem que hoje tem versões → a versão em uso
+  ui.cmpIds = ui.cmpIds.map((id) => { const tr = trips.find((t) => t.id === id); return tr && hasVersions(tr) ? `${id}@${tr.versionId}` : id; })
+    .filter((id) => list.some((x) => keyOf(x) === id));
+  if (ui.cmpIds.length < 2) ui.cmpIds = [...new Set([...ui.cmpIds, ...list.map(keyOf)])].slice(0, Math.min(2, list.length));
+  const sel = ui.cmpIds.map((id) => list.find((x) => keyOf(x) === id)).filter(Boolean);
   const M = sel.map(compareMetrics);
   const cur = sel[0]?.currency || 'BRL';
   const mixed = sel.some((t) => t.currency !== cur);
@@ -678,14 +776,14 @@ function renderCompare() {
     </header>
     <main class="home cmp-page">
       <div class="cmp-picks">
-        ${list.map((t) => `<button class="chip-btn ${ui.cmpIds.includes(t.id) ? 'active' : ''}" data-action="cmp-toggle" data-id="${t.id}" aria-pressed="${ui.cmpIds.includes(t.id)}">${t.plan ? '📝' : '✈️'} ${h(t.name || t.destination)}<small>${dateRange(t)}</small></button>`).join('')}
+        ${list.map((t) => `<button class="chip-btn ${ui.cmpIds.includes(t._key) ? 'active' : ''}" data-action="cmp-toggle" data-id="${t._key}" aria-pressed="${ui.cmpIds.includes(t._key)}">${t.plan ? '📝' : '✈️'} ${h(t.name || t.destination)}${t._vname ? ` <span class="cmp-ver">🧪 ${h(t._vname)}</span>` : ''}<small>${dateRange(t)}</small></button>`).join('')}
       </div>
       ${sel.length < 2 ? '<div class="empty card">Escolha pelo menos duas para comparar.</div>' : `
       ${mixed ? '<div class="hint">⚠️ As viagens usam moedas diferentes; os valores estão na moeda de cada uma.</div>' : ''}
       <section class="card cmp-card">
         <div class="table-wrap">
           <table class="cmp-table cmp-trips">
-            <thead><tr><th></th>${sel.map((t, k) => `<th scope="col"><a href="#/t/${t.id}/resumo">${t.plan ? '📝 ' : ''}${h(t.name || t.destination)}</a><small>${h(destFull(t))} · ${M[k].days} dias · ${M[k].n} ${M[k].n > 1 ? 'pessoas' : 'pessoa'}</small></th>`).join('')}</tr></thead>
+            <thead><tr><th></th>${sel.map((t, k) => `<th scope="col"><a href="#/t/${t._tripId}/resumo">${t.plan ? '📝 ' : ''}${h(t.name || t.destination)}</a>${t._vname ? `<span class="cmp-ver">🧪 ${h(t._vname)}${t.versionId === store.data.trips.find((x) => x.id === t._tripId)?.versionId ? ' · em uso' : ''}</span>` : ''}<small>${h(destFull(t))} · ${M[k].days} dias · ${M[k].n} ${M[k].n > 1 ? 'pessoas' : 'pessoa'}</small></th>`).join('')}</tr></thead>
             <tbody>
               ${group('💰 Total',
                 line('Previsto', 'planned', m$), line('Por pessoa', 'perPerson', m$), line('Por dia', 'perDay', m$),
@@ -706,7 +804,7 @@ function renderCompare() {
       ${(() => {
         const cheap = sel[M.reduce((b, m, k) => (m.perPerson < M[b].perPerson ? k : b), 0)];
         const diff = Math.max(...M.map((m) => m.perPerson)) - Math.min(...M.map((m) => m.perPerson));
-        return mixed ? '' : `<p class="cmp-verdict">💡 <b>${h(cheap.name || cheap.destination)}</b> sai mais barata por pessoa, ${m$(diff)} a menos que a mais cara.</p>`;
+        return mixed ? '' : `<p class="cmp-verdict">💡 <b>${h(cheap.name || cheap.destination)}${cheap._vname ? ` · ${h(cheap._vname)}` : ''}</b> sai mais barata por pessoa, ${m$(diff)} a menos que a mais cara.</p>`;
       })()}`}
     </main>`;
   renderSync?.();
@@ -932,7 +1030,8 @@ function renderPanel() {
     <button class="btn small" data-action="trip-restore" data-id="${t.id}">Reativar</button></div>` : '';
   const showMapBar = hidden ? '<button class="map-show-bar" data-action="map-hide">🗺️ Mostrar mapa</button>' : '';
   const chipsScroll = panel.querySelector('.day-chips')?.scrollLeft || 0;
-  panel.innerHTML = (ui.pick ? pickBanner() : '') + showMapBar + cancelledBanner + html;
+  const verBar = t.plan && !t.cancelled && modeOf(ui.tab) === 'planejar' ? versionBar(t) : '';
+  panel.innerHTML = (ui.pick ? pickBanner() : '') + showMapBar + cancelledBanner + verBar + html;
   keepChipInView(panel.querySelector('.day-chips'), chipsScroll);
   const strip = panel.querySelector('[data-wx-strip]');
   const focus = strip?.querySelector('[data-focus]');
@@ -3407,6 +3506,7 @@ function panelReservas(t) {
     <section class="card manage">
       <h2>Gerenciar viagem</h2>
       <p class="muted small">${t.plan ? 'Este é um <b>plano</b>: fica só na aba Planos da tela inicial.' : 'Viagem definitiva: aparece em Minhas viagens.'} Cancelar tira a viagem da lista principal, mas guarda tudo na aba "Canceladas". Excluir apaga de vez.</p>
+      ${!t.plan && hasVersions(t) ? `<div class="ver-used"><span aria-hidden="true">🧪</span><span class="grow">Versão em uso: <b>${h(activeVersion(t).name)}</b> <span class="muted small">(de ${t.versions.length})</span></span><button class="btn small" data-action="ver-open">Escolher outra versão</button></div>` : ''}
       <div class="row wrap">
         ${t.cancelled ? '' : t.plan
           ? `<button class="btn primary" data-action="trip-plan" data-id="${t.id}" data-plan="0">✈️ Tornar viagem definitiva</button>`
@@ -5154,6 +5254,60 @@ document.addEventListener('click', async (e) => {
       setPlan(tr, el.dataset.plan === '1');
       return route();
     }
+    case 'ver-open':
+      return openVersions(t);
+    case 'ver-new': {
+      const first = !hasVersions(t);
+      const name = await promptDialog({ title: first ? 'Criar versão' : 'Nova versão', label: 'Nome da nova versão (cópia da atual)', value: '', confirmLabel: 'Criar' });
+      if (name == null) return;
+      const v = addVersion(t, name);
+      if (first) renameVersion(t, t.versionId, 'Original');
+      switchVersion(t, v.id);
+      afterVersionSwitch(t);
+      return toast(`Editando "${v.name}". A anterior ficou guardada; troque pelos números no topo.`, 'ok');
+    }
+    case 'ver-use': {
+      const v = t.versions?.find((x) => x.id === el.dataset.id);
+      if (!v || v.id === t.versionId) return;
+      if (!t.plan && !await confirmDialog({ title: `Usar a versão "${v.name}"?`, message: 'Esta viagem já é definitiva. O roteiro, as reservas e os custos passam a ser os dessa versão (a atual fica guardada, dá para voltar).', confirmLabel: 'Usar esta versão' })) return;
+      const back = switchVersion(t, v.id);
+      document.getElementById('ver-dialog')?.close(); // escolhida: volta ao roteiro (e o "Desfazer" fica à mão)
+      afterVersionSwitch(t);
+      return toast(`Agora: ${v.name}.`, 'ok', { label: 'Desfazer', fn: () => { switchVersion(t, back); afterVersionSwitch(t); } });
+    }
+    case 'ver-dup': {
+      const v = duplicateVersion(t, el.dataset.id);
+      if (!v) return;
+      save();
+      refreshVersions();
+      renderPanel();
+      return toast(`"${v.name}" criada.`, 'ok');
+    }
+    case 'ver-ren': {
+      const v = t.versions?.find((x) => x.id === el.dataset.id);
+      if (!v) return;
+      const name = await promptDialog({ title: 'Renomear versão', label: 'Nome', value: v.name });
+      if (!name?.trim()) return;
+      renameVersion(t, v.id, name);
+      save();
+      refreshVersions();
+      return renderPanel();
+    }
+    case 'ver-del': {
+      const v = t.versions?.find((x) => x.id === el.dataset.id);
+      if (!v || !await confirmDialog({ title: `Excluir "${v.name}"?`, message: 'A versão some de vez (as outras não mudam).', confirmLabel: 'Excluir', danger: true })) return;
+      deleteVersion(t, v.id);
+      save();
+      if (!hasVersions(t)) document.getElementById('ver-dialog')?.close(); else refreshVersions();
+      return renderPanel();
+    }
+    case 'ver-compare':
+      if (!hasVersions(t)) return;
+      ui.cmpIds = t.versions.slice(0, 4).map((v) => `${t.id}@${v.id}`);
+      savePref('roteiro:cmp', ui.cmpIds.join(','));
+      document.getElementById('ver-dialog')?.close();
+      location.hash = '#/comparar';
+      return;
     case 'cmp-toggle': {
       const id = el.dataset.id;
       const sel = new Set(ui.cmpIds);

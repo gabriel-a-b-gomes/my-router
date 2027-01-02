@@ -474,3 +474,13 @@ supabase.sql          tabela do banco
 - Trecho automático "a pé/bike" com mais de 10 km em linha reta passa a ser carro/app (dá para trocar no trecho).
 - Em "Editar hospedagem" o transfer aparece como um resumo de uma linha por sentido (🛬 chegada / 🛫 saída: valor · horário · via …); os campos ficam no modal **Configurar transfer**. "Marcar no mapa" fecha o modal e o reabre depois.
 - Dados: `transfer{In|Out}{From|To}{Address,Lat,Lng}` e `transfer{In|Out}By` na hospedagem dona do transfer.
+
+## Versões de um plano
+
+- Em viagens que são **plano**, o modo Planejar mostra a barra **🧪 Versões**. "＋ Criar versão" copia o planejamento atual: a viagem original vira "Original" e você passa a editar a cópia.
+- Cada versão é uma cópia inteira do planejamento: datas, destinos, voos, hotéis e opções, carro, pacotes, roteiro, translados, taxas e orçamentos. Os números na barra trocam de versão com um toque (com **Desfazer**); o modal lista todas com previsto, dias e datas, marca a mais barata e permite renomear, duplicar e excluir.
+- **⚖️ Comparar versões** abre a comparação lado a lado, com cada versão como uma coluna (também dá para misturar com outras viagens).
+- Quando o plano vira **viagem definitiva**, vale a versão em uso; a barra some. Em Reservas → Gerenciar viagem aparece "Versão em uso" e **Escolher outra versão** (com confirmação), se quiser voltar atrás.
+- Nome, status, gastos lançados, pessoas e malas são da viagem e não mudam entre versões. O documento para IA informa a versão em uso.
+- Dados: `t.versions = [{id, name, at, data}]` e `t.versionId`; a versão em uso fica "ao vivo" na viagem (`data: null`) e as outras guardam a foto em `data`. Código em `js/versions.js`.
+
